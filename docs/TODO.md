@@ -53,58 +53,67 @@ in the middle of.
       one fixed in `10a7bd6`: the page reporting something inferred instead of
       something known.
 
-- [ ] **Photographs end up attached to the wrong event, and the cause is that
-      the AI re-derives what it already knows.** Reported 10 November: adding
-      events puts the pictures in an order that looks random, repeatedly. Mitch
-      tried putting each event in its own section to contain it; it happened
-      again anyway.
+- [ ] **Photographs within one event come out in the wrong order, and nothing
+      checks.** Reported 10 November, after it happened repeatedly while
+      building `/events-services/recent-events`. Mitch asked the editor to fix
+      it in conversation and it did -- revision 66 renders correctly now. The
+      defect is that a person had to notice.
+
+      **The first diagnosis here was wrong and is kept only as a warning.** It
+      said the AI had lost track of which photograph belonged to which event,
+      and prescribed naming. Mitch rejected it: the editor plainly knew the
+      grouping. Reading the actual rows confirms he was right -- every
+      `alfred-first-liturgy-*` sits together in sections 6197-6201, DDB in
+      6182/6181, the Assembly in 6183/6184, Iveron in 6185-6187. Grouping was
+      never the problem. Order *within* a group was.
+
+      **The cause is that rendering has three coordinates and the model reasons
+      in one.** A page renders by
+
+          section.position, block.column, block.position, block.id
+
+      while the model is thinking "the next picture". Three symptoms, all in
+      what it produced on 10 November:
+
+      1. *It interleaves insertions across two sections.* The DDB dinner, in
+         insertion order: `20126`->6182 (heading), `20127`->6182 (text),
+         `20128`->**6181**, `20129`->6182, `20130`->**6181**, `20131`->6182. It
+         was building two sections in parallel, alternating, holding two cursors
+         at once.
+      2. *Section position inverts insertion order.* Iveron was inserted
+         clergy-nave, procession, bishop-reading, veneration; it renders
+         clergy-nave, **bishop-reading, procession**, veneration, because the
+         middle two landed in different sections whose positions reverse them.
+      3. *Position numbers are inconsistent across columns.* Section 6184 holds
+         `col0 pos0 id20113` beside `col1 pos1 id20112`. For a two-across row
+         both should be `pos0`. Note the ids: the photograph added first renders
+         second. Ask for blessing-then-greeting and you get exactly that swap.
 
       **It is not the ordering code.** `Section#blocks` is
       `order(:column, :position, :id)` -- fully deterministic -- and `add_block`
       places by `after_block`/`before_block` with `make_room` shifting the rest.
-      Nothing renders in an arbitrary order.
+      Given the coordinates it was handed, the page rendered exactly as asked.
 
-      **It is working memory.** Watch what a turn actually does: 39 photographs,
-      each one opened with `describe_photo` at roughly five seconds a time, three
-      minutes of looking -- and then the mapping from opaque filename
-      (`new-20261108-182312`) to "which event is this" lives only in the model's
-      context, across dozens of rounds, until placement. That mapping is what
-      drifts. Putting each event in its own section cannot help, because the
-      wrong name was already chosen before any section was involved.
+      **So the fix is a closing check, not a caution.** The prompt already says
+      CHECK YOUR WORK TWO WAYS and even warns about a block that "shared a
+      position number and rendered after both" -- the hazard is known and stated,
+      and it still happened. What is missing is a step that reads the page back
+      **in render order** and compares that sequence against the intended one:
+      a flat, ordered list of what is on the page with its
+      `section.position / column / position`, so "procession is second" becomes
+      something seen rather than assumed. `get_page` is close to this already.
+      `check_page` cannot catch it (it looks for breakage, and nothing is
+      broken) and neither can `check_appearance` (a scattered gallery looks
+      entirely plausible).
 
-      **Every one of those descriptions was already in the database.** All 47
-      photographs uploaded that week carried alt text written at upload by
-      `DescribePhotoJob`: "A bishop in gold vestments, white mitre and omophorion
-      stands...". And both listing tools already return it -- `list_photos` gives
-      `shows:` (the description, truncated to 120 characters) and `find_photos`
-      searches *over* `human_name + alt_text`. So the facts needed to place 39
-      pictures correctly are one tool call away, persisted, and were ignored in
-      favour of three minutes of looking at pictures and remembering.
-
-      So this is a prompting problem, not a missing tool. Three changes, in order
-      of value:
-
-      1. **Read the descriptions; do not re-derive them.** Say so where the
-         editor is told about photographs: the library is already described,
-         `find_photos` searches those descriptions, and `describe_photo` is for
-         when the description is genuinely not enough to choose -- not the
-         default move.
-      2. **Persist the decision at the moment it is made.** Rename each
-         photograph to something meaningful as soon as it is identified, before
-         placing anything. Then placement reads a name from the database instead
-         of recalling one. The project's own rule, applied to the AI's memory:
-         judgement that is not written down is judgement nobody can check.
-      3. **Then verification is cheap.** With real names and alt text, a final
-         pass can compare each placed photograph against the heading it sits
-         under -- which `check_page` cannot do today, because it looks for
-         breakage, and `check_appearance` cannot do either, because a picture
-         cannot tell you that THIS bishop belongs to THAT event.
-
-      Worth noting the existing instruction is good and was not enough: the
-      prompt already says "CHECK YOUR WORK TWO WAYS", explains that a screenshot
-      invites you to see what you expected, and gives the worked example of a
-      paragraph that shared a position number. It catches *broken*. It does not
-      catch *wrong*.
+      **Worth keeping from the wrong diagnosis:** every photograph uploaded that
+      week already carried alt text written at upload by `DescribePhotoJob`, and
+      both listing tools return it -- `list_photos` gives `shows:`, `find_photos`
+      searches over `human_name + alt_text`. Opening 39 pictures with
+      `describe_photo` at five seconds each to re-derive what the database
+      already holds is wasteful even when it reaches the right answer, and
+      renaming a photograph the moment it is identified makes any later check
+      readable. Good hygiene. Not the cause.
 
 - [ ] **The chat page describes tool calls in the machine's vocabulary.** A step
       reading "looked at describe photo" prompted "what does this mean" on 10
