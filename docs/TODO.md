@@ -181,6 +181,97 @@ in the middle of.
       **while** reading, `__MACOSX/` and `.DS_Store` filtered out, and a spec with
       a real zip bomb proving the cap holds.
 
+- [ ] **The editor carries out a structural plan nobody approved.** 11 November.
+      Mitch asked for "an announcement button that goes to a hidden page with
+      details of the announcement". In one unattended turn the editor created a
+      page `events-services/announcements` **visible in the navigation** at
+      position 1, moved five sections and seven photographs off Recent Events
+      onto it, destroyed the heading and text blocks that opened the item,
+      renumbered four sibling pages, added a `block/announcement` template, and
+      added a standing promise with a seventeen-line browser script. It built no
+      button and hid nothing. Then it reported all of it, accurately, after the
+      fact.
+
+      Repairing it took an hour of reading the database, and the only reason it
+      was repairable is that the sections were **moved** rather than rebuilt --
+      same section ids, same block ids, a new `page_id`. Had it copied and
+      deleted, the alt text alone would have been gone.
+
+      **Mitch's diagnosis, and it is the right one:** it should say what it is
+      going to do and wait. Two designs, and one architectural fact decides
+      which is cheap.
+
+      **The fact:** tool results are not persisted between turns.
+      `Admin::Editor#history` (`editor.rb:668`) rebuilds the conversation from
+      what a person said and what the model replied -- *"not the intermediate
+      tool traffic, which would grow without bound"*. Within-turn tool traffic
+      lives in memory and is discarded at the end.
+
+      **Cheap, and do this one first: a planning turn.** A turn already *is*
+      "instruction in, reply out", so planning needs no new state at all -- it
+      is an ordinary turn forbidden from changing anything. Needs: an explicit
+      list of the mutating tools in `Admin::Tools`; a `planning: true` flag that
+      makes each of them raise `ToolError("This is a planning turn -- say what
+      you intend to do; you cannot change anything yet")` while leaving every
+      read tool working; a *"Plan first, change nothing"* checkbox by the chat
+      box; and an **Approve and do it** button that sends a canned go-ahead as a
+      normal turn. Write that tool list **by hand** -- do not derive it from the
+      `read: true` flag, which `editor.rb:652` sets as a *fallback* when a tool
+      returns no summary, so a tool that changed something can be labelled read.
+      That mislabelling is its own item below.
+
+      Honest limit: **a plan is not a contract.** Nothing binds the execution
+      turn to the plan it just wrote. This makes surprises rare; it does not
+      make them impossible.
+
+      **Precise, and later: confirmation per structural tool.** Gate about ten
+      -- `add_page`, `delete_page`, `update_page` when it touches slug, parent,
+      nav or visibility, `move_section`, `delete_section`, `delete_block`,
+      `set_template`, the promise tools, `add_data_source`. Calling one pauses
+      the turn and asks. This is the design that *prevents* the problem rather
+      than making it visible, and it is the expensive one, because pausing means
+      persisting the in-flight tool traffic the design deliberately throws away.
+      There is already a home for it: `revision_messages.tool_calls` exists and
+      is **empty in every row** -- checked on production, 11 November.
+
+- [ ] **124 of the parish's 324 photographs cannot be reached in the library.**
+      Found 11 November, when Mitch uploaded 38 pictures and reported them
+      missing. They were all present. Two things hid them at once:
+
+      1. `Admin::PhotosController#index` (`photos_controller.rb:19`) ends the
+         query with **`.limit(200)`**, with no pagination, no "showing 200 of
+         324", and nothing on the page admitting it. The default order is
+         `uploaded_at: :desc`, and his batch ranked **182-213**, so thirteen of
+         his own uploads were not in the list at all.
+      2. The "recently uploaded" strip is `recently_uploaded(1.day.ago)`. His
+         batch was stamped `uploaded_at 2026-11-10 20:00:55`; the moment that
+         passed twenty-four hours old, all thirty-two left the strip together.
+
+      So the library silently stops at 200 and the escape hatch -- the recent
+      strip -- empties itself on a timer. Searching `20261107` found them
+      instantly, which is the only reason we knew they were there. Needs paging,
+      or at the very least a count and a "there are more" line. A photograph you
+      cannot find is a photograph you re-upload.
+
+- [ ] **Every intermediate image is stored as a permanent published asset.**
+      `Admin::ImageTools#store` (`image_tools.rb:239`) ends every operation with
+      `Photo.create!(..., status: "published")`. There is no scratch space, so a
+      four-step chain -- crop, lighten, convert, resize -- leaves three
+      throwaway pictures in the parish library forever, and the model has
+      nowhere disposable to put them.
+
+      Measured on production 11 November: **35 rows, 38 MB, 15% of the photo
+      table**, named `-tmp` by the model because it understood perfectly well
+      they were disposable. Nothing referenced a single one -- not a block, a
+      hero, a template, a theme asset, a setting or any block's text, in any
+      revision. Deleted that day; 261 MB down to 222 MB.
+
+      This is not only clutter. The photo table **is** the backup -- a `pg_dump`
+      is the complete copy, which is the whole reason the bytes live there -- so
+      every intermediate inflates every dump the parish keeps. Fix: an
+      unpublished or expiring status for working images, reaped when the turn
+      ends. Until then it recurs on every image job.
+
 ## Leadership page — open questions
 
 Council changed over and the page is updated as far as it can be. Still needed:

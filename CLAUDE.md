@@ -3,8 +3,10 @@
 Context for anyone (person or Claude session) picking this project up. This file is
 committed so it travels with the repo; it is the handoff, not a scratchpad.
 
-**Last updated:** 2026-10-17 — Phase 2 AI admin built; feed-specific drops replaced by one
-guarded fetch primitive; site cleared back to the baseline for the replay test.
+**Last updated:** 2026-11-11 — the site is **live at www.sjoca.org**, cut over on
+9-10 November. Mitch is editing it through the admin conversation in the days before
+the AGM on 15 November. Everything found while doing that is in `docs/TODO.md` under
+"After the AGM"; nothing is deployed before Sunday.
 
 ---
 
@@ -170,9 +172,13 @@ day. Both need the bytes parsed before there is JSON to hand over —
 
 Deployment is done — see [`docs/deployment.md`](docs/deployment.md). The site runs on
 Render at **https://sjoca.onrender.com** (service `srv-db6kqurl550s73bd5h90`), deployed
-from `main` via `render.yaml`, with three cron jobs for the calendar, class recordings
-and lectionary mirrors. `sjoca.org` is **not** cut over yet; the domain owner is still
-being tracked down (`docs/TODO.md`).
+from `main` via `render.yaml`. **The domain was cut over on 9-10 November** — both
+`www.sjoca.org` and the apex `sjoca.org` serve the parish site, with roughly six
+minutes of exposure during the switch; the timings and four traps are written down in
+[`docs/dns.md`](docs/dns.md). The three cron services for the calendar, class recording
+and lectionary mirrors still exist but are **suspended**: Solid Queue runs inside Puma
+(`config/puma.rb:43`, `SOLID_QUEUE_IN_PUMA` defaulting to true), so there is no separate
+worker for them to feed.
 
 The parish favicon is in place — the Flower City logo behind an Orthodox three-bar
 cross. Design history, provenance and the regeneration command are in
@@ -199,8 +205,19 @@ regenerate the rasters rather than hand-editing a PNG.
 - **Asset bytes live in the `legacy_assets` table**, not on disk or in object storage.
   A `pg_dump` is then a complete copy — pulling production down for local work brings
   the photos with it, with no blob syncing to get wrong. Rows are append-only and keyed
-  by a semantic `human_name` ("home-hero"), newest published row wins, so a photo can be
-  replaced without touching any page.
+  by a semantic `human_name` ("home-hero") plus a `version`.
+
+  **A reference is the PAIR, always.** `Block#asset` is
+  `Photo.find_version(asset_name, asset_version)` (`block.rb:16`) and
+  `find_version` returns nil when the version is blank — so there is no
+  "current", and nothing renders from a name alone. Uploading a photograph, or
+  a new version of an existing name, therefore **cannot** change the live site;
+  only a published block pointing at that exact pair can. This matters when
+  someone is holding a draft back because a photograph is not cleared yet: the
+  photographs themselves are not the exposure, the published reference is. An
+  earlier version of this file said "newest published row wins, so a photo can
+  be replaced without touching any page" — that describes seeding, not
+  rendering, and read as the opposite of the truth.
 - **Parish photos are not in git.** The repo is public and the photos include
   identifiable children. They are seeded from a local capture; after cutover the
   production database is their only copy, which makes backups a parish-archive concern
