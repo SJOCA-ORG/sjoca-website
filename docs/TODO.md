@@ -7,6 +7,80 @@ Newest decisions at the top of each section.
 
 ## Before the AGM (15 November 2026)
 
+- [ ] **An editing turn dies because the container runs out of memory, and the
+      chat then spins for five more minutes saying nothing.** 11 and 12
+      November, twice in two days, both times on `check_appearance`. This is the
+      one to understand before the AGM, because it happens while somebody is
+      editing and it looks exactly like a hang.
+
+      What 12 November looked like in the database. Message 427 asked for three
+      words to be removed from the AGM agenda:
+
+      ```
+      17:28:23  job 733 created, claimed by worker process 266
+      17:28:25  process 266 writes its last heartbeat
+      17:28:33  update_block lands -- the three words are gone
+                view_page, then check_appearance
+      17:30:49  FOUR BRAND NEW queue processes register (267-270)
+      17:33:25  the new supervisor prunes 266, job 733 fails
+                ProcessPrunedError, semaphore released
+      ```
+
+      **The supervisor, dispatcher, scheduler and worker all stopped
+      heartbeating within two seconds of each other and were replaced
+      wholesale.** That is not Chrome being killed inside a healthy container
+      and it is not a slow tool; it is the container itself going away and Render
+      starting a new one. Nothing was deployed, so a deploy did not cause it.
+
+      Why 2GB is not enough: `WEB_CONCURRENCY=2` on `plan: standard`, so the
+      service runs a Puma master, two web workers, and -- because Solid Queue
+      runs inside Puma (`config/puma.rb:43`) -- a supervisor fork, a dispatcher,
+      a scheduler and a worker. Six or seven Ruby processes before any work
+      happens. `check_appearance` then launches real Chrome, forces every image
+      on the page to load, and screenshots the whole page at 390px and 1280px
+      with `captureBeyondViewport` (`script/visual_check.mjs:330`) -- so the full
+      bitmap of a 3,000px page exists in memory twice. Same shape as the 9
+      November OOM, which `Photo.metadata_version` was written to fix.
+
+      **The cost does not scale with the size of the edit.** Removing three words
+      is one `update_block` and about a second. The screenshot pass after it is
+      identical whether three words changed or thirty paragraphs did, and the
+      editor runs it after every visible change -- so the cheapest possible edit
+      still carries the most expensive tool in the box.
+
+      Three mitigations, cheapest first:
+
+      1. Say "no need to check the appearance" in the request. Works today,
+         costs nothing, and for a text correction the check was never worth it.
+      2. **`WEB_CONCURRENCY=1`.** One web worker is ample for parish traffic and
+         it gives back roughly 400MB -- the difference between Chrome fitting and
+         not. Settable in the Render dashboard, which means no commit, no deploy
+         from `main`, and a restart at a moment of your choosing. Reversible.
+         This is the recommended one.
+      3. A bigger instance. Real money and a council conversation; do not reach
+         for it before trying 2.
+
+      And the software fix, which is the fourth instance this week of the same
+      defect -- **the page reporting something it inferred instead of something
+      it knows**:
+
+      - A failed execution is knowable the instant it appears in
+        `solid_queue_failed_executions`. `EditingTurnJob` should mark its message
+        failed and say what it had completed, instead of leaving `state` at
+        `working` until the twelve-minute `stranded` sweep runs on a page load.
+      - While the job sits claimed by a dead process the concurrency semaphore
+        stays at 0, so the next message queues behind a turn that is already
+        over. The user is blocked for five minutes with no indication why.
+      - `SolidQueue.process_alive_threshold` (5 minutes by default) is shorter
+        than a long editing turn and shorter than `LOCK_DURATION` (12 minutes).
+        Even without the OOM, a turn that goes quiet for six minutes can be
+        pruned while it is still working -- which is what 11 November was: lesson
+        12 was written at 22:26:57, **49 seconds after** the heartbeat the
+        supervisor later called the process's last.
+      - `update_columns(progress:)` does not touch `updated_at`, so `updated_at`
+        is useless as a liveness signal for a `working` message. Anything built
+        to detect a stall must read the heartbeat, not the message.
+
 - [ ] **Deploy to a server at a private URL.** Not sjoca.org — that switch comes
       only if the parish approves at the AGM.
 - [ ] **Seed the photos into production from a developer machine.** The image
@@ -271,6 +345,63 @@ in the middle of.
       every intermediate inflates every dump the parish keeps. Fix: an
       unpublished or expiring status for working images, reaped when the turn
       ends. Until then it recurs on every image job.
+
+- [ ] **A menu of named mechanisms, derived from the notes the editor already
+      keeps.** 11 November, and it is for SayourSite as much as for this parish.
+
+      Mitch asked the editor to set up an announcement mechanism, carefully this
+      time, and it did it well: a `block/notice` template, a detail page kept out
+      of the navigation, an end date after which the notice takes itself down,
+      `?show-expired=1` to see it anyway. Then he asked it to take a note so the
+      next announcement would not need explaining again, and it did that too.
+
+      So there are now two mechanisms in this site -- "to-do" and
+      "announcements" -- and no way to see that, ask for a third, or start one
+      without describing it from scratch. The ask is a menu: each button starts
+      the conversation for that mechanism, which makes what you are doing
+      unambiguous and skips the turns the editor would otherwise spend
+      rediscovering its own convention.
+
+      **Where it lives, and the proposal that was wrong.** The first idea here
+      was a `mechanism/<name>` template convention. That is unnecessary: the
+      `lessons` table already exists, `record_lesson` already writes to it, and
+      `subject` is already the mechanism's name --
+
+      ```
+      id 11  subject "announcements"  learned_in 67   22:23
+      id 12  subject "announcements"  learned_in 67   22:26
+      ```
+
+      -- so the menu is `Lesson.active` grouped by `subject`, and it has two
+      entries today with nothing new stored. Lesson 11 is the whole recipe (the
+      notice block, the order of its lines, the end date, the detail page under
+      `/announcements/<slug>` with `show_in_nav: false`, the "← Back to home"
+      button); lesson 12 refines it: when nothing is running there must be **no**
+      band at all, so the section goes as well as the block, or it renders as a
+      white stripe.
+
+      Two gaps to design around, both visible in those two rows:
+
+      - **Lessons are not revision-scoped.** `learned_in` is a label, not a
+        foreign key, and `open_sandbox` does not copy them. Roll a revision back
+        and the words return without the note that explains them. Either scope
+        them or accept, in writing, that the notes are site-wide and outlive any
+        revision.
+      - **They accumulate and they contradict.** Lesson 12 corrects lesson 11
+        rather than replacing it. Two rows is readable; ten will not be, and a
+        stale lesson that contradicts a newer one is worse than no lesson,
+        because the editor will act on it. Either the menu hands over every
+        lesson for a subject in order and says plainly that later ones win, or
+        something consolidates them -- and consolidating by model is itself a
+        judgement nobody reviews.
+
+      Two constraints Mitch was explicit about:
+
+      - The seeded sentence is **editable before sending**. The button fills the
+        box; it does not submit it.
+      - A mechanism button still goes through the planning turn. A known recipe
+        is not a licence to act unattended -- see the announcement entry above
+        for what that costs.
 
 ## Leadership page — open questions
 
