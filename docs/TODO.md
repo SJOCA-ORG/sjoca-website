@@ -7,11 +7,20 @@ Newest decisions at the top of each section.
 
 ## Before the AGM (15 November 2026)
 
-- [ ] **An editing turn dies because the container runs out of memory, and the
-      chat then spins for five more minutes saying nothing.** 11 and 12
-      November, twice in two days, both times on `check_appearance`. This is the
-      one to understand before the AGM, because it happens while somebody is
-      editing and it looks exactly like a hang.
+- [x] **The container runs out of memory and Render restarts it, taking the
+      parish site down with it.** 11 and 12 November, **three times in one
+      afternoon**, every one of them with Chrome running for
+      `check_appearance`. Mitigated 12 November by setting `WEB_CONCURRENCY=1`;
+      left open because the fix is not yet proven and the software half of it is
+      not done. See "What was actually changed" below.
+
+      **This is not only an editing problem, which is how it was first written
+      up here.** When the container goes, nothing serves -- the admin, and
+      `www.sjoca.org` with it. The 12 November restarts left roughly **two and a
+      half minutes of public downtime each, about seven minutes in the
+      afternoon**, four days before the AGM, while council members had every
+      reason to be clicking around the new site. The editing turn that dies is
+      the symptom you notice; the parish seeing a 502 is the one that matters.
 
       What 12 November looked like in the database. Message 427 asked for three
       words to be removed from the AGM agenda:
@@ -48,6 +57,24 @@ Newest decisions at the top of each section.
       editor runs it after every visible change -- so the cheapest possible edit
       still carries the most expensive tool in the box.
 
+      **The third one, 19:18, is the most useful of the three**, because it
+      shows what the software defect costs even when the memory holds out long
+      enough. Revision 68, asked for a verse-number toggle on the daily
+      lectionary page. The turn ran twenty-two steps, wrote `site.css` at
+      19:20:08 and `site.js` at 19:20:19 -- 68 lines, cookie and all -- ran
+      `check_appearance` twice so it could press its own button, ran
+      `check_promises`, and **composed its closing reply**. The container died
+      about thirty seconds later.
+
+      Every byte of that work survived, because it had been committed as it
+      went. The reply did not: it was sitting in `progress` as a `say` entry and
+      was never copied into `content`, so the page had a finished turn with an
+      empty answer and showed a spinner. Pressing Stop then discarded it for
+      good. **The answer existed in the database the whole time and the only
+      copy reached the user by being read out of `progress` by hand.** Three
+      browser launches in one turn is also the plainest statement of where the
+      memory goes.
+
       Three mitigations, cheapest first:
 
       1. Say "no need to check the appearance" in the request. Works today,
@@ -60,8 +87,20 @@ Newest decisions at the top of each section.
       3. A bigger instance. Real money and a council conversation; do not reach
          for it before trying 2.
 
-      And the software fix, which is the fourth instance this week of the same
-      defect -- **the page reporting something it inferred instead of something
+      **What was actually changed.** Mitch set `WEB_CONCURRENCY=1` in the Render
+      dashboard on 12 November; the service restarted at **20:18:08 UTC** and
+      queue processes 275-278 held unbroken heartbeats for the next four hours.
+
+      **That is not yet evidence the fix works.** No editing turn has run since
+      the restart, and an idle Rails process is not what was killing it --
+      Chrome was. The change is proven when a turn with two `check_appearance`
+      calls completes on the new configuration, and until then this entry stays
+      open. If one dies anyway, the next lever is the browser rather than Puma:
+      one viewport instead of two, or `captureBeyondViewport` traded for a
+      scrolling capture, both in `script/visual_check.mjs`.
+
+      And the software fix, still entirely undone, and now the fifth instance
+      this week of the same defect -- **the page reporting something it inferred instead of something
       it knows**:
 
       - A failed execution is knowable the instant it appears in
