@@ -5,6 +5,118 @@ Newest decisions at the top of each section.
 
 ---
 
+## FIRST PRIORITY — the admin forgets, and that is why it is slow
+
+21 November 2026. Mitch: *"It's gone from being very functional and useable to
+almost unuseable. Why?"* Nothing else in this file matters until this is fixed,
+because this is the capability the whole project rests on: if he cannot keep the
+site updated through the conversation, Phase 2 has not actually been delivered.
+
+### The measurement, which settles what kind of problem this is
+
+Per turn, the admin receives:
+
+```
+tool schemas       68 tools   ~8,338 tokens
+system prompt                 ~3,457 tokens
+─────────────────────────────────────────────
+fixed scaffolding            ~11,800 tokens
+
+conversation (rev 70, 16 msgs) ~3,000 tokens
+lessons (7,019 bytes)          ~1,900 tokens   ← ONLY if it calls liquid_guide
+```
+
+**Roughly 80% of what it reads is generic machinery and 20% is anything about
+this parish — and the 20% is the optional part.** It is not suffering from
+information overload. It is overloaded with generic surface and starved of
+specific history, which is why it can take 48 steps and still not know
+something it was told a fortnight ago.
+
+### The incident that proves it
+
+21 November. Vespers was cancelled; it was not in ChurchTrac. Mitch: *"You are
+supposed to notice when any regularly scheduled worship events are NOT in the
+calendar."*
+
+It did notice. Step 10, verbatim: *"the calendar has the 10:00 Liturgy but no
+6:00pm Vespers tonight."* What it could not do was recall the mechanism —
+**because there was none.** It built the whole thing from nothing in 48 steps:
+a `block/service-watch` template, a band, a block, 152 lines of JavaScript, 49
+lines of CSS, promise 12, and lesson 15.
+
+**Lesson 15 was written at 22:46 that night, by that very turn.** No lesson
+about cancelled services existed before it. So the behaviour Mitch remembered
+was never durable — it lived in a conversation that a new draft discarded.
+
+Inside those 48 steps: **8 × `peek_data`, 6 × `find_script`, 5 × `get_template`.**
+That is not confusion. With tool results discarded between turns it was the only
+way to find out, and 48 steps is past `MAX_STEPS = 30`, so it ran a second round
+and re-sent the whole conversation again. The turn after it died 67 seconds in.
+
+### Why Claude Code does not have this problem
+
+Worth stating plainly, because the fix is to copy it: **`CLAUDE.md` is injected
+into every Claude Code turn whether it asks or not.** That is the whole
+difference. Mitch's own global rule — keep a durable context file in the repo,
+because agent memory does not travel — is exactly what the admin was never
+given.
+
+| | Claude Code | The admin |
+|---|---|---|
+| Project knowledge | `CLAUDE.md`, injected every turn | 7KB of `lessons`, behind an optional tool call |
+| What the site looks like now | read once, stays read | re-discovered from scratch every turn |
+| Tool results across turns | kept for the session | **discarded** (`editor.rb:668`) |
+| Running out of room | summarised | dropped — new draft, new conversation |
+| A note that proves wrong | rewritten, old one marked wrong | 14 lessons, **none ever retired**, 11 and 12 contradict |
+| Tools to choose between | ~15 | 68 |
+
+Revision 54 carried **200 messages**; revision 70 has 16. `open_sandbox`
+(`revision.rb:47`) copies templates, promises, theme assets, data sources, site
+settings, pages, sections and blocks into a new draft. It does not copy the
+messages.
+
+### The work, in order
+
+**Tier 1 — days, and the effect is immediate.**
+
+- [ ] **Put the lessons in the system prompt.** They exist, they are ~1,900
+      tokens, and today they sit behind a tool call it may not make. Cheapest
+      real win available.
+- [ ] **Inject a site map every turn** — pages, templates, promises, data
+      sources, compactly. One or two KB that removes most of the hunting.
+- [ ] **Carry the conversation into a new draft.** Copy the messages in
+      `open_sandbox`, or better, stop scoping the conversation to a revision at
+      all: a draft is a sandbox for CONTENT, not for memory.
+
+**Tier 2 — the actual fix.**
+
+- [ ] **Compact, do not discard.** When the conversation gets long, summarise it
+      into a standing "what we have established about this site" document. This
+      is the mechanism that keeps Claude Code useful across months.
+- [ ] **Curate the lessons.** 14 rows, none retired, two contradicting. An
+      append-only pile of notes degrades into noise; a maintained document does
+      not. Needs a human in the loop. See the mechanisms-menu entry below.
+- [ ] **Shrink the tool surface.** Five separate styles tools; twelve image
+      operations. 68 → ~30 would halve the scaffolding and the decision load.
+
+**Tier 3 — already recorded below, now urgent rather than nice.**
+
+- [ ] The planning turn. It would have caught 21 November's duplicate notice —
+      it would have had to say "there is already a watch at the foot saying
+      Vespers is cancelled; do you want a second one at the top?"
+- [ ] A dead turn should say so instead of spinning.
+
+### The counter-intuitive part, so nobody "optimises" it back
+
+Tier 1 makes every request bigger, which looks like it should cost more. It will
+not. **48 steps is 48 separate API requests, each re-sending the whole
+conversation.** With caching a stable prefix is nearly free; an extra tool call
+never is. Knowledge up front buys fewer steps, and fewer steps is the dominant
+lever on cost, on wall-clock, and on the container deaths — a short turn does
+not live long enough to be killed.
+
+---
+
 ## Before the AGM (15 November 2026)
 
 - [x] **The container runs out of memory and Render restarts it, taking the

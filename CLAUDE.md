@@ -3,10 +3,15 @@
 Context for anyone (person or Claude session) picking this project up. This file is
 committed so it travels with the repo; it is the handoff, not a scratchpad.
 
-**Last updated:** 2026-11-11 — the site is **live at www.sjoca.org**, cut over on
-9-10 November. Mitch is editing it through the admin conversation in the days before
-the AGM on 15 November. Everything found while doing that is in `docs/TODO.md` under
-"After the AGM"; nothing is deployed before Sunday.
+**Last updated:** 2026-11-21 — the site is **live at www.sjoca.org**, cut over on
+9-10 November, and the AGM has been and gone. **The project's whole attention is now
+on one thing: the admin conversation has become slow and forgetful, and it has to be
+fixed before anything else is built.** The diagnosis, with measurements, is the first
+section of [`docs/TODO.md`](docs/TODO.md) — read it before touching the admin.
+
+From here the work runs on two tracks: get the admin good enough that Mitch can keep
+the parish site updated through it, and in parallel start building SayourSite,
+carrying each SJOCA improvement over as it is found. See "Two tracks" below.
 
 ---
 
@@ -88,18 +93,70 @@ will write to).
 
 ### Next
 
-1. Visual comparison pass, page by page, desktop and phone.
-2. Browser specs — the largest gap in the suite (`docs/TODO.md`).
-3. **The replay test — this is where the project is.** The site is back at the
-   Phase 1 baseline (revision 8 live, no open drafts) and the task is to
-   reproduce everything since **through the admin conversation alone**, with no
-   developer edits. See the acceptance test in
-   [`docs/ai-admin.md`](docs/ai-admin.md). Mitch drives it.
+1. **Fix the admin's memory. Nothing else, until this is done.** It forgets
+   between drafts, rediscovers the site from scratch every turn, and therefore
+   takes 48 steps to do what it used to do in a handful. The measurements and
+   the three tiers of work are the first section of
+   [`docs/TODO.md`](docs/TODO.md). Tier 1 is days, not weeks, and the effect
+   should be felt immediately.
+2. Visual comparison pass, page by page, desktop and phone.
+3. Browser specs — the largest gap in the suite (`docs/TODO.md`).
+4. **The replay test.** The task is to reproduce everything through the admin
+   conversation alone, with no developer edits. See the acceptance test in
+   [`docs/ai-admin.md`](docs/ai-admin.md). Mitch drives it. **It is not a fair
+   test until item 1 is done** — a replay against an admin that forgets between
+   drafts measures the defect, not the capability.
 
-   The AI admin is built: 54 tools, Liquid templates as database rows, revisions
-   as copy-on-write sandboxes, standing promises checked in a real browser, and
-   a change log. See [`docs/liquid-vocabulary.md`](docs/liquid-vocabulary.md)
-   for the whole surface in one page.
+   The AI admin is built: **68 tools**, Liquid templates as database rows,
+   revisions as copy-on-write sandboxes, standing promises checked in a real
+   browser, and a change log. See
+   [`docs/liquid-vocabulary.md`](docs/liquid-vocabulary.md) for the whole
+   surface in one page.
+
+### Two tracks, and how not to lose work between them
+
+From late November 2026 the parish site and the product are built at the same
+time. SJOCA is where things are discovered, under real use by a real parish;
+**SayourSite is downstream of it.** Building SayourSite is a few weeks of real
+time, and during those weeks SJOCA will keep acquiring small fixes. Every one of
+them has to reach SayourSite, and "we must remember to port that" is precisely
+the thing that does not get remembered.
+
+**So the port list is derived, not maintained.** Do not keep a hand-written
+ledger of pending changes; it will go stale the first busy week. The admin's
+portable surface is these paths — product, not parish:
+
+```
+app/services/admin/          the editor, the tools, image handling, promises
+app/drops/                   the Liquid vocabulary
+app/jobs/editing_turn_job.rb
+app/controllers/admin/
+app/services/site/outbound_fetch.rb
+app/models/                  revision, revision_message, lesson, promise,
+                             template, theme_asset, data_source, fetched_page
+script/visual_check.mjs      the eyes
+config/puma.rb, config/queue.yml   how the worker is run
+```
+
+Everything else — `db/seeds/`, `data/survey/`, `deck/`,
+`reference/current-site/`, the parish's own content — is SJOCA's and stays here.
+
+The candidate list for any migration is then just:
+
+```bash
+git log --oneline <last-ported-commit>..HEAD -- app/services/admin app/drops     app/jobs/editing_turn_job.rb app/controllers/admin app/models     app/services/site/outbound_fetch.rb script/visual_check.mjs
+```
+
+A commit that touches those paths and should NOT be carried over says so in a
+trailer, so the judgement is recorded once instead of being made again every
+time somebody reads the log:
+
+```
+Upstream: none — parish-specific, ChurchTrac's particular calendar shape
+```
+
+Record the last-ported commit in SayourSite's own repo, not here, so the pointer
+lives with the thing doing the pulling.
 
 ### The model, and what a session costs
 
