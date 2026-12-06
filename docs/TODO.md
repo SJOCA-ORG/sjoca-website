@@ -77,16 +77,51 @@ messages.
 
 ### The work, in order
 
-**Tier 1 — days, and the effect is immediate.**
+**Tier 1 — DONE, 6 December 2026.** All three, with specs.
 
-- [ ] **Put the lessons in the system prompt.** They exist, they are ~1,900
-      tokens, and today they sit behind a tool call it may not make. Cheapest
-      real win available.
-- [ ] **Inject a site map every turn** — pages, templates, promises, data
-      sources, compactly. One or two KB that removes most of the hunting.
-- [ ] **Carry the conversation into a new draft.** Copy the messages in
-      `open_sandbox`, or better, stop scoping the conversation to a revision at
-      all: a draft is a sandbox for CONTENT, not for memory.
+- [x] **The lessons are in the system prompt** (`Editor#learned_so_far`). They
+      are introduced as its own notes, which may be wrong and should be
+      corrected rather than obeyed — they have never been reviewed by anybody.
+      Removed from `liquid_guide`'s output at the same time, so there is one
+      copy and not two.
+- [x] **A site map goes out every turn** (`Admin::SiteMap`, ~1,160 tokens):
+      every page with its band and block counts, which pages have a template of
+      their own and which are off the website, the templates grouped by prefix,
+      the standing promises, the data sources with their Liquid tag and refresh
+      interval, an outline of what `site.js` defines and selects, the size of
+      the photo library, and the parish's own settings. **Measured, never
+      maintained** — read off the revision being edited, like `CssConventions`
+      beside it, so it cannot describe a site that no longer exists.
+- [x] **The conversation travels into a new draft** (`Revision.carry_conversation`,
+      called from `open_sandbox`). The last 80 finished messages, in order,
+      flagged `carried`. The chat page shows a seam line and fades them; the
+      model is told at the seam that **names survived a sandbox and ids did
+      not**, because blocks and sections are duplicated and get new ids.
+
+What it cost and what it bought, measured on the real site:
+
+```
+system prompt   3,801 → 5,751 tokens   (production, with 15 lessons, ~6,900)
+  of which        lessons   788   ← was reachable only through liquid_guide
+                  site map 1,160   ← was not reachable at all
+a question that needed three facts about the site:
+  3 tool calls, 22s, 59,889 cache_read — and the answers were right
+```
+
+Two bugs fell out of doing it, both older than this work:
+
+- **`system_prompt` was recomputed on every step of the loop.** It is the
+  SECOND of three cache breakpoints, so a turn that edited the stylesheet at
+  step four threw away the cached conversation as well, and every remaining
+  step paid full price for the whole prefix. It is computed once per turn now.
+- **`has_many :messages` carries `order(:created_at)`,** which is applied first
+  and wins. `order(created_at: :desc).limit(80)` therefore handed back the
+  OLDEST eighty messages. `reorder` fixes it. Anything else chaining `order`
+  onto that association is wrong in the same way.
+
+Tier 2 is now the next thing, and the tool surface is the biggest single item
+left: 68 definitions is ~8,600 tokens, which is still more than everything
+specific to this parish put together.
 
 **Tier 2 — the actual fix.**
 
@@ -114,6 +149,43 @@ conversation.** With caching a stable prefix is nearly free; an extra tool call
 never is. Knowledge up front buys fewer steps, and fewer steps is the dominant
 lever on cost, on wall-clock, and on the container deaths — a short turn does
 not live long enough to be killed.
+
+---
+
+## `bin/rails db:migrate` runs against the WRONG database on this laptop
+
+6 December 2026, found by doing it. There are three local databases:
+
+| database | what it is |
+|---|---|
+| `sjoca_main_development` | **this project.** Matches the repo. Real content, 273 photographs. What the dev server is started against. |
+| `sjoca_development` | what `config/database.yml` calls development — and it has **drifted**: `revisions.organization_id NOT NULL`, no `calendar_events`. A multi-tenant schema, so almost certainly SayourSite work that was never committed. |
+| `sjoca_test` | maintained from `db/schema.rb` by `rails_helper`. Fine. |
+
+So a bare `bin/rails db:migrate` migrates `sjoca_development` **and then dumps
+that database over `db/schema.rb`** — a 143-line diff deleting `calendar_events`,
+`calendar_syncs`, `class_recordings` and adding `organization_id`. It is silent,
+and the next person to load the test database from schema.rb gets a schema this
+project cannot run against.
+
+**Always pass the database:**
+
+```bash
+DATABASE_URL=postgres:///sjoca_main_development bin/rails db:migrate
+```
+
+And check `git diff db/schema.rb` after any migration. It should be two lines:
+the version, and the column.
+
+Two things to decide, neither of them urgent:
+
+- [ ] What is `sjoca_development` and does anything still need it? If it is an
+      abandoned multi-tenant experiment, drop it. If it is the start of
+      SayourSite, it belongs in SayourSite's own repo and database.
+- [ ] Point `config/database.yml`'s development entry at the database this
+      project actually uses, so the documented command in `CLAUDE.md` is the
+      safe one. Not done unilaterally: it changes the default for every
+      contributor, and the answer depends on the question above.
 
 ---
 

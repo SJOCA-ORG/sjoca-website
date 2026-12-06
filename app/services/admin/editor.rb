@@ -555,13 +555,55 @@ module Admin
     #
     # Measured from this revision's stylesheet every turn, so they cannot drift
     # from the file they describe.
+    #
+    # COMPUTED ONCE PER TURN, deliberately. This is called on every step of the
+    # loop, and all three measured parts -- the CSS conventions, the lessons and
+    # the site map -- change the moment the model edits anything. Recomputing it
+    # mid-turn silently moved the cache breakpoint: the system block is the
+    # SECOND of three breakpoints, so a system prompt that changes at step four
+    # throws away the cached conversation as well, and every remaining step of
+    # that turn pays full price for the whole prefix. The map the model is given
+    # is therefore the site as it stood when the turn began, which is also the
+    # honest thing to tell it -- what it has changed since is in its own tool
+    # results, where it can see it.
     def system_prompt
+      @system_prompt ||= [SYSTEM, learned_so_far, css_conventions, site_map]
+                         .compact_blank.join("\n\n")
+    end
+
+    # WHAT THIS PARISH HAS TAUGHT IT, in every turn whether it asks or not.
+    #
+    # These existed before this and were handed over only inside liquid_guide's
+    # output -- so the whole point of the table, knowledge that survives a
+    # conversation, depended on it happening to call a tool about Liquid. On 21
+    # November it was asked why it no longer noticed a cancelled service. It had
+    # noticed, and had written lesson 15 about it that very night; what it could
+    # not do was read its own note back, because the request was about a notice
+    # and not about Liquid. ~1,900 tokens, in the cached prefix, read every turn.
+    #
+    # Lessons are the AI's own notes and nobody has reviewed them: two of them
+    # contradict each other and none has ever been retired. That is a real
+    # problem and it is Tier 2 in docs/TODO.md -- but notes it cannot read are
+    # worth strictly less than notes that need curating.
+    def learned_so_far
+      lessons = Lesson.for_guide
+      return nil if lessons.empty?
+
+      <<~PROMPT.strip
+        WHAT YOU HAVE LEARNED ABOUT THIS PARISH'S SITE. Your own notes, from
+        earlier conversations, kept so you do not have to work the same thing out
+        twice. They are not instructions from anybody -- if one of them is now
+        wrong, say so rather than following it, and record what is true instead.
+
+        #{lessons.map { |l| "- [#{l[:subject]}] #{l[:lesson]}" }.join("\n")}
+      PROMPT
+    end
+
+    def css_conventions
       conventions = CssConventions.call(@revision)
-      return SYSTEM if conventions[:note].present?
+      return nil if conventions[:note].present?
 
-      <<~PROMPT
-        #{SYSTEM}
-
+      <<~PROMPT.strip
         HOW THIS SITE'S CSS IS WRITTEN — read this before writing any.
         Measured from the stylesheet itself, so it is what the file actually does.
 
@@ -571,6 +613,16 @@ module Admin
         file is how a stylesheet becomes unmaintainable, and the parish has no
         developer to tidy it afterwards.
       PROMPT
+    end
+
+    # Never let a fault in the map take the turn down with it. Without the map
+    # the admin is merely as slow as it was last week; without the turn there is
+    # no admin at all.
+    def site_map
+      SiteMap.call(@revision)
+    rescue StandardError => e
+      Rails.logger.error("could not build the site map: #{e.class}: #{e.message}")
+      nil
     end
 
     # Render what was changed and look for breakage. This runs whether or not
@@ -680,7 +732,15 @@ module Admin
       #
       # Any other empty message is the remains of a turn that was interrupted
       # before it could say anything, and is equally not worth sending.
-      @revision.messages.order(:created_at).reject { |m| m.content.to_s.strip.empty? }.map do |m|
+      rows = @revision.messages.order(:created_at)
+                      .reject { |m| m.content.to_s.strip.empty? }
+
+      # The API refuses a conversation that opens on a reply. Ordinary history
+      # never does -- a person always speaks first -- but a CARRIED
+      # conversation is a window onto the last 80 messages of an older draft,
+      # and a window can easily begin mid-exchange on something the admin said.
+      rows = rows.drop_while { |m| m.role != "user" }
+      said = rows.map do |m|
         text = m.content.to_s
         attached = Array(m.attachments)
         if attached.any?
@@ -693,6 +753,40 @@ module Admin
         end
         { role: m.role, content: text }
       end
+
+      insert_draft_boundary(said, rows)
+    end
+
+    # WHERE THE OLD DRAFT ENDED. Revision.open_sandbox carries the conversation
+    # into a new draft -- without it the admin lost everything it had been told
+    # the moment somebody started a fresh one.
+    #
+    # What does NOT survive a sandbox is ids. Blocks and sections are duplicated
+    # and get new ones, so "I moved block 20457 to the top" is still true about
+    # what was decided and false about where it now lives. Say so, once, at the
+    # seam: the alternative is an id it cannot find, a failed tool call, and a
+    # recovery that costs more steps than the whole carried history saves.
+    #
+    # Attached to the first message AFTER the boundary rather than sent as a
+    # message of its own, because a bare note would be a user turn in the middle
+    # of the history and the API cares about the alternation.
+    BOUNDARY = <<~NOTE.strip
+      — Everything above this line was said in an EARLIER DRAFT of this site, and
+      is here so you do not have to be told it twice. What was decided still
+      stands. Any id number mentioned up there does NOT: pages, bands and blocks
+      were copied into this draft and have new ids, so look anything up again
+      before you act on it. Names — of templates, photographs, data sources,
+      promises and pages — did not change.
+    NOTE
+
+    def insert_draft_boundary(said, rows)
+      first_new = rows.index { |m| !m.carried }
+      return said if first_new.nil? || first_new.zero?
+
+      said[first_new] = said[first_new].merge(
+        content: "#{BOUNDARY}\n\n#{said[first_new][:content]}"
+      )
+      said
     end
   end
 end

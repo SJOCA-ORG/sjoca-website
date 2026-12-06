@@ -48,8 +48,12 @@ module Admin
         # file as it is rather than as it was when someone last edited a doc.
         house_css: revision ? CssConventions.call(revision) : nil,
         rules: RULES,
-        # Learned in use rather than reviewed into the code. See Lesson.
-        learned: Lesson.for_guide,
+        # The lessons used to be handed over HERE, and only here, which meant
+        # the AI's own notes about this parish reached it only when it happened
+        # to ask a question about Liquid. They are in the system prompt now --
+        # Editor#learned_so_far -- so they arrive every turn whether it asks or
+        # not. Do not add them back: two copies in one request is 1,900 wasted
+        # tokens and an invitation to treat the pair as two sources.
         objects: (ROOTS.merge(NESTED)).map { |path, (klass, purpose)|
           { path: path, purpose: purpose, properties: properties(klass) }
         }

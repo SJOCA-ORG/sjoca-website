@@ -23,17 +23,13 @@ RSpec.describe Admin::DropReference do
     expect(block[:properties]).to include("is_map")
   end
 
-  it "hands back lessons the AI recorded in earlier sessions" do
+  # The lessons used to be handed over here, and ONLY here, so the AI's own
+  # notes reached it only when it happened to ask about Liquid. They are in the
+  # system prompt now; see spec/services/admin/editor_context_spec.rb.
+  it "no longer carries the lessons, which belong in every turn and not in this one tool" do
     Lesson.create!(subject: "liquid", body: "The weekly bulletin block must stay first in its band.")
 
-    expect(described_class.call[:learned].map { |l| l[:lesson] })
-      .to include(/weekly bulletin/)
-  end
-
-  it "omits lessons that a person has switched off" do
-    Lesson.create!(subject: "liquid", body: "Something that turned out to be wrong.", active: false)
-
-    expect(described_class.call[:learned]).to be_empty
+    expect(described_class.call).not_to have_key(:learned)
   end
 
   it "carries the rules that were learned the hard way" do

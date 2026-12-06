@@ -75,7 +75,45 @@ class Revision < ApplicationRecord
       source.blocks.find_each do |b|
         b.dup.tap { |c| c.revision = draft; c.section = sections[b.section] }.save!
       end
+      carry_conversation(from: source, to: draft)
       draft
+    end
+  end
+
+  # THE CONVERSATION TRAVELS TOO. Everything above this copies the site; this
+  # copies what has been SAID about it, which turned out to matter just as much.
+  #
+  # Without it, opening a new draft wiped the admin's memory: it had been told
+  # how the parish does things, which mechanism does what, what was tried and
+  # abandoned -- and all of it lived in messages scoped to the old draft. It
+  # then spent 48 steps rebuilding knowledge it had had the day before. See
+  # docs/TODO.md, "the admin forgets, and that is why it is slow".
+  #
+  # Three deliberate limits:
+  #
+  #   Only finished turns. A row still "working" or "stopping" would arrive in
+  #   the new draft as a turn in flight -- a spinner over a job that does not
+  #   exist, which is the 9 November failure all over again.
+  #
+  #   Only the most recent CARRY_FORWARD. Unbounded growth is the real problem
+  #   and summarising is the real answer (Tier 2); a cap is what stops this
+  #   change from becoming the next one. The number is generous: at roughly 190
+  #   tokens a message this is about 15,000 tokens, read from cache after the
+  #   first step of a turn.
+  #
+  #   Marked `carried`, and created_at preserved, so the order is the order it
+  #   was said in and the model is told plainly where the old draft ended.
+  CARRY_FORWARD = 80
+
+  def self.carry_conversation(from:, to:)
+    # reorder, not order: `has_many :messages` carries its own `order(:created_at)`,
+    # which is applied FIRST and wins -- `ORDER BY created_at ASC, created_at DESC`
+    # quietly handed back the OLDEST messages instead of the newest.
+    from.messages.where(state: "done").where.not(content: [nil, ""])
+        .reorder(created_at: :desc, id: :desc).limit(CARRY_FORWARD).reverse_each do |m|
+      to.messages.create!(role: m.role, content: m.content, state: "done",
+                          attachments: m.attachments, carried: true,
+                          created_at: m.created_at, updated_at: m.updated_at)
     end
   end
 

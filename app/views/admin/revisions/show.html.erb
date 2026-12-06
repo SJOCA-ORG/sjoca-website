@@ -152,7 +152,18 @@
     </p>
   <% end %>
 
-  <% @messages.each do |m| %>
+  <%# WHERE THE PREVIOUS DRAFT ENDED. Revision.open_sandbox carries the
+      conversation across, so a new draft opens with everything that was already
+      established -- without it the admin lost its memory every time somebody
+      started a fresh draft. The model is told about the seam in the prompt; the
+      person has to be able to see it too, or a new draft looks like it is
+      already half-used. %>
+  <% first_new = @messages.index { |m| !m.carried } %>
+  <% @messages.each_with_index do |m, i| %>
+    <% if i == first_new && i.positive? %>
+      <p class="seam">Everything above was said in the draft this one was
+         started from, and is here so you do not have to repeat it.</p>
+    <% end %>
     <% if m.working? %>
       <%# Still thinking. Shows each step as it happens, so it is visibly alive. %>
       <%# The clock and the "working" label live in the pinned bar at the top of
@@ -171,7 +182,7 @@
       <%# A round that ran on into another is not a finished reply, and showing
           it the same way makes a long job look like a series of failures. %>
       <% carrying_on = m.role == "assistant" && m.content.to_s.end_with?("Carrying on.") %>
-      <div class="msg <%= m.role %><%= " interim" if carrying_on %>">
+      <div class="msg <%= m.role %><%= " interim" if carrying_on %><%= " carried" if m.carried %>">
         <%= m.content %>
         <% if m.touched.present? %>
           <span class="tools" style="border-top:0;padding-top:.3rem">

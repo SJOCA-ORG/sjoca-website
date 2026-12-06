@@ -137,6 +137,14 @@
          failed attempts. */
       .msg.assistant.interim { background:#FDF6E3; border:1px solid #E6D9A8;
                                font-size:.88rem; color:#555 }
+      /* Carried in from the draft this one was opened from. Faded, because it
+         is context and not this session's work -- but shown, because the admin
+         can see it and a person who cannot would be confused by a reply that
+         refers to something they appear never to have said. */
+      .msg.carried { opacity:.62 }
+      .seam { align-self:center; font-size:.78rem; color:#777; text-align:center;
+              max-width:30rem; border-top:1px solid var(--rule); padding-top:.5rem;
+              margin:.3rem 0 }
       .msg .tools { display:block; margin-top:.5rem; font-size:.8rem; color:#555;
                     border-top:1px solid var(--rule); padding-top:.4rem }
       /* .msg is pre-wrap so a reply keeps its paragraphs. The step list is

@@ -3,11 +3,14 @@
 Context for anyone (person or Claude session) picking this project up. This file is
 committed so it travels with the repo; it is the handoff, not a scratchpad.
 
-**Last updated:** 2026-11-21 — the site is **live at www.sjoca.org**, cut over on
-9-10 November, and the AGM has been and gone. **The project's whole attention is now
-on one thing: the admin conversation has become slow and forgetful, and it has to be
-fixed before anything else is built.** The diagnosis, with measurements, is the first
-section of [`docs/TODO.md`](docs/TODO.md) — read it before touching the admin.
+**Last updated:** 2026-12-06 — the site is **live at www.sjoca.org**, cut over on
+9-10 November, and the AGM has been and gone. The admin had become slow and
+forgetful; the diagnosis, with measurements, is the first section of
+[`docs/TODO.md`](docs/TODO.md). **Tier 1 of the fix is done** (6 December): the
+admin's own lessons and a measured site map now go out in every turn, and the
+conversation travels into a new draft instead of being left behind in the old
+one. Tier 2 — compaction, curating the lessons, and shrinking 68 tools to about
+30 — is next.
 
 From here the work runs on two tracks: get the admin good enough that Mitch can keep
 the parish site updated through it, and in parallel start building SayourSite,
@@ -54,6 +57,19 @@ bin/rails db:seed
 bin/rails server
 ```
 
+**On Mitch's laptop, pass the database explicitly.** There is a second local
+database called `sjoca_development` — which is what `config/database.yml` calls
+development — and it has drifted onto a multi-tenant schema that this project
+cannot run. A bare `bin/rails db:migrate` migrates *that* one and then dumps it
+over `db/schema.rb`, silently, as a 143-line diff. Use:
+
+```bash
+DATABASE_URL=postgres:///sjoca_main_development bin/rails db:migrate
+```
+
+and check `git diff db/schema.rb` afterwards — it should be two lines. The full
+note, and what to do about it, is in `docs/TODO.md`.
+
 Run the specs with `bundle exec rspec`. See [`docs/testing.md`](docs/testing.md) — the
 suite is mostly regression specs for bugs that actually shipped, and it is a
 prerequisite for Phase 2, not a nicety.
@@ -93,19 +109,22 @@ will write to).
 
 ### Next
 
-1. **Fix the admin's memory. Nothing else, until this is done.** It forgets
-   between drafts, rediscovers the site from scratch every turn, and therefore
-   takes 48 steps to do what it used to do in a handful. The measurements and
-   the three tiers of work are the first section of
-   [`docs/TODO.md`](docs/TODO.md). Tier 1 is days, not weeks, and the effect
-   should be felt immediately.
+1. **Tier 2 of the admin's memory.** Tier 1 landed on 6 December and the
+   starvation is over: the lessons and a measured site map (`Admin::SiteMap`)
+   go out every turn, and `Revision.open_sandbox` carries the conversation into
+   a new draft. What is left is the overload — **68 tool definitions is ~8,600
+   tokens, still more than everything specific to this parish put together** —
+   and compaction, so a long conversation is summarised rather than dropped.
+   The lessons also need curating: they are the AI's own notes, none has ever
+   been retired, and two contradict. See [`docs/TODO.md`](docs/TODO.md).
 2. Visual comparison pass, page by page, desktop and phone.
 3. Browser specs — the largest gap in the suite (`docs/TODO.md`).
 4. **The replay test.** The task is to reproduce everything through the admin
    conversation alone, with no developer edits. See the acceptance test in
-   [`docs/ai-admin.md`](docs/ai-admin.md). Mitch drives it. **It is not a fair
-   test until item 1 is done** — a replay against an admin that forgets between
-   drafts measures the defect, not the capability.
+   [`docs/ai-admin.md`](docs/ai-admin.md). Mitch drives it. It was not a fair
+   test before 6 December — a replay against an admin that forgets between
+   drafts measures the defect, not the capability — and it is worth a fair
+   attempt now that Tier 1 is in.
 
    The AI admin is built: **68 tools**, Liquid templates as database rows,
    revisions as copy-on-write sandboxes, standing promises checked in a real
@@ -131,6 +150,7 @@ app/services/admin/          the editor, the tools, image handling, promises
 app/drops/                   the Liquid vocabulary
 app/jobs/editing_turn_job.rb
 app/controllers/admin/
+app/views/admin/          the chat page and the workbench
 app/services/site/outbound_fetch.rb
 app/models/                  revision, revision_message, lesson, promise,
                              template, theme_asset, data_source, fetched_page
@@ -144,7 +164,7 @@ Everything else — `db/seeds/`, `data/survey/`, `deck/`,
 The candidate list for any migration is then just:
 
 ```bash
-git log --oneline <last-ported-commit>..HEAD -- app/services/admin app/drops     app/jobs/editing_turn_job.rb app/controllers/admin app/models     app/services/site/outbound_fetch.rb script/visual_check.mjs
+git log --oneline <last-ported-commit>..HEAD -- app/services/admin app/drops     app/jobs/editing_turn_job.rb app/controllers/admin app/views/admin app/models     app/services/site/outbound_fetch.rb script/visual_check.mjs
 ```
 
 A commit that touches those paths and should NOT be carried over says so in a
