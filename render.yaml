@@ -44,19 +44,35 @@ services:
         sync: false          # set by hand in the dashboard; never in git
       - key: RAILS_ENV
         value: production
-      # ONE Puma worker. Each is a whole copy of the app, and Solid Queue runs
-      # inside Puma, so two workers means two editing turns' worth of memory
-      # against one 2GB limit.
+      # ZERO Puma workers -- single mode, and the number 1 is FORBIDDEN here.
+      # See the guard in config/puma.rb, which refuses to boot on it.
       #
-      # This said 2, and was changed to 1 BY HAND IN THE DASHBOARD on 12
-      # November after the first out-of-memory kills. That change was not safe:
-      # this variable has no `sync: false`, so the blueprint owns it and a
-      # re-sync puts it back to 2 silently. On 6 December the container was
-      # killed by the memory limit eighteen minutes after a deploy. Whether or
-      # not the re-sync is what did it, a setting that can be reverted by
-      # deploying is not a setting. It lives here now.
+      # Single mode runs one Ruby process instead of a master and a worker, so
+      # it holds one copy of the app rather than two. That is the memory saving
+      # this setting is for, and Puma says so itself at boot: "Running Puma in
+      # cluster mode with a single worker is often a misconfiguration. Consider
+      # running Puma in single-mode (workers = 0) in order to reduce memory
+      # overhead."
+      #
+      # 1 IS NOT A SMALLER 2. Puma preloads the app in the master only when
+      # there is more than one worker (puma configuration.rb:499,
+      # `(@_options[:workers] > 1) && Puma.forkable?`). At 2 the master has
+      # Rails in it; at 1 it does not -- and `plugin :solid_queue` runs IN THE
+      # MASTER. So setting 1 silently turns the job queue off: the plugin forks,
+      # calls SolidQueue::Supervisor.start, and dies with "uninitialized
+      # constant SolidQueue", while its watchdog thread dies alongside it on
+      # nil.present?. The web site serves perfectly and /up stays green, so
+      # nothing announces it. This happened on 6 December 2026: the queue was
+      # absent for ninety minutes and the admin simply never answered.
+      #
+      # The history: this said 2, was changed to 1 BY HAND IN THE DASHBOARD on
+      # 12 November after the first out-of-memory kills, and the blueprint --
+      # which owns any variable without `sync: false` -- put it back to 2 on the
+      # next deploy, silently. A setting that can be reverted by deploying is
+      # not a setting, so it lives here now. It was then set to 1 here on 6
+      # December, which is what turned the queue off.
       - key: WEB_CONCURRENCY
-        value: 1
+        value: 0
       - key: RAILS_LOG_LEVEL
         value: info
       # Where this site answers. Password-reset links are built from it, and so

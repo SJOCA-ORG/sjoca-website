@@ -192,12 +192,16 @@ had ever decided:
       file. The first write-up said four concurrent turns; it was two. Puma's
       workers cost a full copy of the app each, which is its own good reason to
       run one, but they do not multiply the turns.
-- [x] **`WEB_CONCURRENCY` pinned to 1 in `render.yaml`.** It said 2. It was
+- [x] **`WEB_CONCURRENCY` pinned in `render.yaml`.** It said 2. It was
       changed to 1 **by hand in the dashboard** on 12 November — and that
       variable has no `sync: false`, so the blueprint owns it and a re-sync puts
       it back silently. The 6 December kill came eighteen minutes after a
       deploy. Whether or not that is what did it, **a setting that can be
       reverted by deploying is not a setting.**
+
+      ***And 1 was the wrong number — it turned the job queue off.*** Pinning it
+      to 1 was the fix above; it is now **0**, and 1 is refused by a guard in
+      `config/puma.rb`. See the next section, which is the whole story.
 - [x] **jemalloc.** The image is `ruby:3.4.7-slim` on plain glibc malloc, whose
       free-page retention makes RSS ratchet upwards across a long turn and never
       come back down. Usually a fifth to two-fifths off a Rails process.
@@ -232,6 +236,61 @@ had ever decided:
       discovers wreckage. `#show` previously swept with
       `update_all(state: "done")` and wrote **no content** — that is why 6
       December came back blank.
+
+### WEB_CONCURRENCY=1 silently turns the job queue off (6 December 2026)
+
+**Fixed.** `WEB_CONCURRENCY` is **0** — single mode — and `config/puma.rb`
+refuses to boot on 1. Written down because the failure is invisible and the
+cause is in neither file.
+
+Puma preloads the Rails app in the master **only when there is more than one
+worker** — `puma-8.0.2/lib/puma/configuration.rb:499`:
+
+```ruby
+@_options.default_options[:preload_app] = !@_options[:prune_bundler] &&
+  (@_options[:workers] > 1) && Puma.forkable?
+```
+
+And `plugin :solid_queue` runs **in the master**. So:
+
+| `WEB_CONCURRENCY` | master | the queue |
+|---|---|---|
+| 2 | has Rails (preloaded) | starts |
+| **1** | **bare Puma, no Rails** | **dies at boot** |
+| 0 (single mode) | is the app | starts |
+
+At 1, the plugin forks, calls `SolidQueue::Supervisor.start`, and raises
+`uninitialized constant SolidQueue`
+(`solid_queue-1.7.0/lib/puma/plugin/solid_queue.rb:81`). Its monitor thread dies
+in the same breath on `solid_queue_pid.present?` — `NoMethodError: undefined
+method 'present?' for nil`, because ActiveSupport is not loaded either
+(`…/solid_queue.rb:123`).
+
+**Nothing announces any of this.** Puma serves the site perfectly, `/up` returns
+200, and the admin simply never answers: every editing turn is enqueued and
+waits behind a queue that does not exist. On 6 December it was dead for ninety
+minutes before anyone understood why.
+
+**0, not 2.** Single mode runs one Ruby process instead of a master and a
+worker, so it holds one copy of the app rather than two — a larger memory saving
+than the change that caused this, which was the point of that change. Puma says
+so itself at boot: *"Running Puma in cluster mode with a single worker is often
+a misconfiguration. Consider running Puma in single-mode (workers = 0) in order
+to reduce memory overhead."* Verified locally: `bin/rails server` is single mode
+and registers Supervisor, Worker and Dispatcher normally.
+
+**Two things worth keeping from this.**
+
+1. **The gem has a watchdog, and it is not enough.** The monitor thread exists
+   to kill Puma when the queue fork dies, so that Render restarts the service.
+   But it only asks whether the child has *exited*, via
+   `Process.waitpid(pid, WNOHANG)` — a supervisor that is still a live process
+   and has merely stopped heartbeating is invisible to it. That is the shape of
+   the 6 December death, and it is the argument for moving the queue to its own
+   Render service rather than relying on this.
+2. **`/up` is a lie about the queue.** The health check observes Puma only, so a
+   dead queue shows green. Any watchdog worth having must read
+   `solid_queue_processes.last_heartbeat_at`, not the health check.
 
 ### If it still dies
 

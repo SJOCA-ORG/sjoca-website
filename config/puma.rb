@@ -40,4 +40,33 @@ pidfile ENV["PIDFILE"] if ENV["PIDFILE"]
 
 # Run the job worker inside Puma. The parish's volume is a handful of jobs an
 # hour, so a second service would be cost and complexity for nothing.
-plugin :solid_queue if ENV.fetch("SOLID_QUEUE_IN_PUMA", "true") == "true"
+#
+# WEB_CONCURRENCY=1 is refused, because it turns the job queue off WITHOUT
+# SAYING SO.
+#
+# `plugin :solid_queue` runs in the Puma MASTER. Puma preloads the Rails app in
+# the master only when there is more than one worker -- puma
+# configuration.rb:499, `(@_options[:workers] > 1) && Puma.forkable?`. So at 2
+# the master has Rails in it and the plugin works; at 1 it is a bare Puma
+# process, the plugin's fork dies with "uninitialized constant SolidQueue", and
+# the thread that is supposed to notice the queue has gone dies alongside it on
+# `nil.present?` (ActiveSupport is not loaded either). Puma then serves the site
+# perfectly, /up stays green, and every editing turn queues up behind nothing at
+# all.
+#
+# That is what happened on 6 December 2026, from a change meant to SAVE memory:
+# the queue was absent for ninety minutes and the admin never answered. Nothing
+# in the configuration connects the number of web workers to whether jobs run,
+# which is why it took a stack trace to find. Hence a guard rather than a
+# comment: 0 (single mode, one process, least memory) or 2+ (cluster, preloaded)
+# both work, and 1 is the only broken value.
+if ENV.fetch("SOLID_QUEUE_IN_PUMA", "true") == "true"
+  if ENV.fetch("WEB_CONCURRENCY", "0").to_i == 1
+    raise "WEB_CONCURRENCY=1 runs Puma in cluster mode WITHOUT preloading the " \
+          "app, so the master has no Rails in it and the Solid Queue plugin " \
+          "cannot start -- jobs would silently never run. Use 0 for single " \
+          "mode, or 2 or more. See the comment above this check."
+  end
+
+  plugin :solid_queue
+end
