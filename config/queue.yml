@@ -6,9 +6,16 @@
 # most expensive thing this app does: it holds a conversation that can carry
 # four photographs as base64 and re-serialises the whole request on every one
 # of up to thirty API calls, it shells out to ImageMagick, and it launches
-# headless Chromium. Two of those at once, multiplied by Puma's workers, is
-# four concurrent turns -- and on 6 December 2026 the container was killed by
-# the memory limit four minutes into one, taking the parish site with it.
+# headless Chromium. Two of those at once was the setting, and on 6 December
+# 2026 the container was killed by the memory limit four minutes into one,
+# taking the parish site with it.
+#
+# NOT multiplied by WEB_CONCURRENCY, which was the first guess and is wrong:
+# `plugin :solid_queue` runs once from the Puma MASTER, so there is one
+# supervisor and one worker process however many web workers there are. The
+# process table proves it -- one Worker row, `pool_size` matching this file.
+# Puma's workers each cost a full copy of the app in memory, which is its own
+# reason to run one, but they do not multiply the turns.
 #
 # Nobody chose 2. It was the default, and it was never a decision about this.
 # The parish has one person editing, so a second turn WAITING is not a cost:

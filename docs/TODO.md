@@ -178,12 +178,20 @@ what reached Mitch was an empty message twelve minutes later. `job 1295` is in
 Four changes, all free, all in one deploy. Not guesses — each is a thing nobody
 had ever decided:
 
-- [x] **`config/queue.yml` threads 2 → 1.** Solid Queue runs two worker threads
-      inside Puma. Multiplied by Puma's workers that is **four concurrent
-      editing turns**, each able to hold four photographs as base64 in a
-      conversation it re-serialises on every one of up to thirty API calls,
-      each able to shell out to ImageMagick and launch Chromium. **Nobody chose
-      2; it was the default.** The parish has one editor.
+- [x] **`config/queue.yml` threads 2 → 1.** Solid Queue ran two worker threads
+      inside Puma, so **two editing turns could run at once**, each able to hold
+      four photographs as base64 in a conversation it re-serialises on every
+      one of up to thirty API calls, each able to shell out to ImageMagick and
+      launch Chromium. **Nobody chose 2; it was the default.** The parish has
+      one editor.
+
+      *Corrected after the deploy:* this is NOT multiplied by `WEB_CONCURRENCY`.
+      `plugin :solid_queue` runs once from the Puma **master**, so there is one
+      supervisor and one worker process however many web workers exist — the
+      process table shows a single `Worker` row whose `pool_size` matches this
+      file. The first write-up said four concurrent turns; it was two. Puma's
+      workers cost a full copy of the app each, which is its own good reason to
+      run one, but they do not multiply the turns.
 - [x] **`WEB_CONCURRENCY` pinned to 1 in `render.yaml`.** It said 2. It was
       changed to 1 **by hand in the dashboard** on 12 November — and that
       variable has no `sync: false`, so the blueprint owns it and a re-sync puts
