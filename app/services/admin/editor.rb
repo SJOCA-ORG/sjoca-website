@@ -8,6 +8,22 @@ module Admin
   class Editor
     MAX_STEPS = 30
 
+    # WHEN TO STOP AND CARRY ON IN A FRESH ROUND, rather than be killed.
+    #
+    # A round that is killed by the memory limit loses the rest of the request
+    # and leaves a person reading "I was interrupted". A round that YIELDS loses
+    # nothing: `history` rebuilds the conversation from the text written down in
+    # the database, so a new round starts without a single photograph in it --
+    # every image block, every screenshot, gone, because none of that was ever
+    # persisted. The continuation already exists for running out of steps
+    # (EditingTurnJob::MAX_ROUNDS, and the "Carrying on." the person already
+    # sees). This is the same exit, taken for a different reason.
+    #
+    # The fraction is of the CONTAINER's limit, and deliberately well under it:
+    # the step about to be taken might be the one that launches Chromium.
+    MEMORY_LIMIT_MB = Integer(ENV.fetch("MEMORY_LIMIT_MB", 2048))
+    MEMORY_YIELD_AT = Float(ENV.fetch("MEMORY_YIELD_AT", 0.70))
+
     SYSTEM = <<~PROMPT.freeze
       You maintain the website of St John the Baptist Orthodox Church in Rochester,
       New York — a parish of the Orthodox Church in America.
@@ -116,7 +132,13 @@ module Admin
       Three things follow.
 
       LOOK AT THEM. describe_photo sends you the picture. Do that before you say
-      anything about a photograph you have not seen.
+      anything about a photograph you have not seen. But each photograph is sent
+      to you ONCE in a turn: a picture stays in the conversation once it arrives,
+      so asking twice does not show it to you again, it just carries a second
+      copy of it for the rest of the turn. Ask for the ones whose choice you are
+      actually making. When list_photos or find_by_tag has already told you what
+      a photograph shows and you only need to confirm it is the right subject,
+      that description is enough.
 
       SAY "A PERSON". When you talk about someone in a photograph -- to the
       editor, or in alt text -- say "a person", "someone", "a parishioner", "a
@@ -286,6 +308,7 @@ module Admin
       looked_once     = false
       truncated       = 0
       assumed_once    = false
+      yielded         = nil
       spent           = { input: 0, output: 0, cache_read: 0, cache_write: 0, calls: 0,
                           model: Anthropic::Client.model }
 
@@ -295,6 +318,24 @@ module Admin
         # written down about what had happened to it.
         if stop_requested?
           return stopped(performed, spent)
+        end
+
+        # Close to the limit: finish this round and let the next one start
+        # clean. Only once something has actually been done -- yielding from a
+        # round that has achieved nothing would spend all four rounds getting
+        # nowhere -- and only if there is a round left to carry on into, because
+        # on the last one being killed and stopping are the same outcome and
+        # stopping at least reports.
+        if (used = memory_used_mb)
+          spent[:peak_mb] = [spent[:peak_mb].to_i, used].max
+          if used > memory_limit_mb * MEMORY_YIELD_AT &&
+             @round < EditingTurnJob::MAX_ROUNDS &&
+             performed.any? { |p| p["name"] }
+            Rails.logger.warn("editing turn yielding at #{used}MB of #{memory_limit_mb}MB " \
+                              "(round #{@round}, #{performed.count { |p| p['name'] }} tool calls)")
+            yielded = used
+            break
+          end
         end
 
         response = @client.call(system: system_prompt, messages: conversation,
@@ -513,6 +554,7 @@ module Admin
       summary = done.map { |p| p["summary"] }.compact_blank.join("; ")
 
       more = @round < EditingTurnJob::MAX_ROUNDS
+      spent[:yielded_mb] = yielded if yielded
       message = +""
       message << "Still going. So far: #{summary}." if done.any?
       message << " Nothing yet." if done.none?
@@ -533,6 +575,42 @@ module Admin
     # Checked between steps. The state is set by the controller, so this is a
     # read of what somebody just clicked.
     def stop_requested? = @working&.reload&.state == "stopping"
+
+    # WHAT THE OOM KILLER IS LOOKING AT -- not what Ruby thinks it is using.
+    #
+    # Render kills the whole container when the CGROUP goes over its limit, and
+    # the cgroup counts the headless Chromium that check_appearance starts and
+    # the ImageMagick that crops a photograph. Neither appears in this process's
+    # RSS, so asking Ruby about its own memory would be reassuring and wrong.
+    #
+    # cgroup v2 first, because that is Render's runtime; then this process's own
+    # RSS, which is better than nothing on another Linux; then nil. nil means
+    # "do not know", and a turn on a Mac -- where neither file exists -- must
+    # behave exactly as it did before rather than guess.
+    def memory_used_mb
+      if File.exist?("/sys/fs/cgroup/memory.current")
+        File.read("/sys/fs/cgroup/memory.current").to_i / 1_048_576
+      elsif File.exist?("/proc/self/status")
+        File.read("/proc/self/status")[/^VmRSS:\s+(\d+) kB/, 1].to_i / 1024
+      end
+    rescue StandardError => e
+      Rails.logger.warn("could not read memory use: #{e.class}: #{e.message}")
+      nil
+    end
+
+    # The container's own limit, asked of the container, so changing the Render
+    # plan changes this without anybody remembering to. `memory.max` reads
+    # "max" when there is no limit, and "max".to_i is 0, which is why the
+    # fallback is on the number being positive rather than on the file existing.
+    def memory_limit_mb
+      @memory_limit_mb ||= begin
+        raw = File.read("/sys/fs/cgroup/memory.max").to_i / 1_048_576 if
+          File.exist?("/sys/fs/cgroup/memory.max")
+        raw.to_i.positive? ? raw.to_i : MEMORY_LIMIT_MB
+      rescue StandardError
+        MEMORY_LIMIT_MB
+      end
+    end
 
     def stopped(performed, spent)
       done = performed.reject { |p| p["failed"] || p["read"] || p["say"] }

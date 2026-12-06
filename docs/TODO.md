@@ -292,6 +292,62 @@ and registers Supervisor, Worker and Dispatcher normally.
    dead queue shows green. Any watchdog worth having must read
    `solid_queue_processes.last_heartbeat_at`, not the health check.
 
+### A round that yields instead of being killed (6 December 2026)
+
+**Done.** Three changes, and one proposed change deliberately NOT made.
+
+- [x] **A turn stops and carries on when the container gets close to its
+      limit.** `Admin::Editor` reads `/sys/fs/cgroup/memory.current` between
+      steps — the figure the kill is actually measured against, not Ruby's RSS,
+      because the cgroup counts the headless Chromium `check_appearance` starts
+      and the ImageMagick that crops a photograph. Over 70% of
+      `/sys/fs/cgroup/memory.max` it ends the round and lets
+      `EditingTurnJob#continue` start the next one.
+
+      **Why a new round is genuinely cheaper, and not just a restart:**
+      `Editor#history` rebuilds the conversation from the text stored in
+      `revision_messages`, and no image was ever stored there. So a fresh round
+      begins with every photograph and every screenshot gone. The continuation
+      machinery already existed for running out of steps, including the
+      "Carrying on." the person reads; this is the same exit for a different
+      reason.
+
+      Two guards: never yield before a single tool call has run (four rounds
+      achieving nothing is worse than one round killed), and never on the last
+      round (where being killed and stopping report the same thing, and
+      stopping at least reports).
+
+- [x] **Each photograph is sent to the model once per round.**
+      `describe_photo`'s comment claimed "a photograph is sent at most once per
+      call", which is true and beside the point: the image block stays in the
+      conversation and is re-sent on every later call. Asking twice does not
+      show it twice, it carries a second permanent copy. The second ask now
+      gets the facts, `already_shown: true`, and a pointer back up. Nothing is
+      withheld that has not been shown, so the reason the tool exists survives
+      — alt text written by someone else can be wrong, and only the picture
+      settles it. A different VERSION counts as a different picture, because it
+      is one.
+
+- [x] **The high-water mark is recorded on every turn** as `usage.peak_mb`, so
+      the next death can be read rather than guessed at. `Admin::Cost` reads
+      named keys, so an extra one is free.
+
+- [ ] **NOT done: shedding images from the conversation mid-round.** This was
+      proposed and is a bad trade as stated. Rewriting an earlier message
+      invalidates the prompt cache from that point on, and every later call in
+      the round then re-pays full price for the whole prefix. Message 504 read
+      589,181 cached tokens; at Opus rates, throwing that away to reclaim a few
+      megabytes of base64 is the wrong direction. Shedding at a ROUND boundary
+      costs nothing, because the cache is rebuilt there anyway — which is
+      exactly what the yield above does.
+
+      **And the premise is unproven.** Four photographs are perhaps 6MB of
+      base64 against a 2GB limit. The cgroup also counts Chromium (300–600MB
+      per launch) and ImageMagick working on 32MB originals, and those are the
+      far likelier culprits. `peak_mb` is in place to settle it with a
+      measurement rather than another guess. Do not shed images mid-round until
+      the numbers say images are the problem.
+
 ### If it still dies
 
 In order, and both cost money, so they are the parish's decision:

@@ -1550,18 +1550,51 @@ module Admin
       photo = version.present? ? Photo.find_version(name, version) : Photo.newest(name)
       raise ToolError, "there is no photograph called #{name.inspect}" if photo.nil?
 
-      facts = images.describe(name: name)
+      facts = images.describe(name: name).merge(
+        name: photo.human_name, version: photo.version,
+        versions: Photo.versions_of(photo.human_name).pluck(:version),
+        alt_text: photo.alt_text
+      )
+
+      # ONCE PER ROUND, per photograph.
+      #
+      # The comment above says a photograph is sent at most once per CALL, and
+      # that is true and not the point: a picture put into the conversation is
+      # re-sent on every later call in the round, so asking to see the same one
+      # twice does not add an image, it adds a second permanent copy of one.
+      # On 6 December a turn held four photographs through fifteen calls and was
+      # killed by the memory limit.
+      #
+      # So the second request gets the facts and a pointer upwards. It is not a
+      # refusal to look: nothing is ever withheld that has not already been
+      # shown, which keeps the reason describe_photo exists -- alt text written
+      # by someone else can be wrong, and only the picture settles it.
+      key = "#{photo.human_name} v#{photo.version}"
+      if shown_photos.include?(key)
+        return facts.merge(
+          already_shown: true,
+          note: "#{key} was sent to you as a picture earlier in this turn -- look back at " \
+                "it rather than having a second copy sent. Its description and dimensions " \
+                "are above. If you need to see it again because something has changed it, " \
+                "say so in your reply and ask to carry on in a fresh turn."
+        )
+      end
+      shown_photos << key
+
       path = Rails.root.join("tmp/photos", "#{photo.human_name}-v#{photo.version}.png")
       FileUtils.mkdir_p(path.dirname)
       File.binwrite(path, ImageTools.fit_bytes(photo.data, PHOTO_FIT))
 
       facts.merge(
-        name: photo.human_name, version: photo.version,
-        versions: Photo.versions_of(photo.human_name).pluck(:version),
-        alt_text: photo.alt_text,
         screenshots: [{ "width" => "#{photo.human_name} v#{photo.version}", "path" => path.to_s }]
       )
     end
+
+    # Which photographs have been put into THIS round's conversation. The Tools
+    # instance lives for one round, which is exactly the right lifetime: a new
+    # round rebuilds the conversation from text and genuinely has no pictures in
+    # it, so each one is worth sending again there.
+    def shown_photos = @shown_photos ||= Set.new
     def crop_photo(**a)                = images.crop(**a.slice(:name, :x, :y, :width, :height, :as))
     def resize_photo(**a)              = images.resize(**a.slice(:name, :width, :height, :as).compact)
     def rotate_photo(**a)              = images.rotate(**a.slice(:name, :degrees, :as))
