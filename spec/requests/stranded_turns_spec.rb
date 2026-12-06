@@ -41,8 +41,12 @@ RSpec.describe "Turns stranded by a restart", type: :request do
     expect(JSON.parse(response.body)["working"]).to be(false)
   end
 
+  # Merely slow means still in the queue. A `working` row with nothing running
+  # it is not slow, it is wreckage, and since 6 December the page says so
+  # within 45 seconds instead of animating for twelve minutes.
   it "still reports a turn that is merely slow" do
     message(state: "working", age: EditingTurnJob::LOCK_DURATION - 1.minute)
+    queue_a_turn(revision)
 
     get status_admin_revision_path(revision)
 

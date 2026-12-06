@@ -77,21 +77,55 @@ class EditingTurnJob < ApplicationJob
     # QUEUED request -- so queueing a second request while the first was
     # running showed "I was interrupted before I could do anything. Nothing was
     # changed", and then the queued turn ran and did the work perfectly. Twice.
+    #
+    # The wording lives on the model, because this is not the only way a turn
+    # can end without reporting -- and the worst way, the container being
+    # killed, is the one where this block never runs at all. See
+    # RevisionMessage#close_as_interrupted!.
     mine = editor&.working || (placeholder_id && revision&.messages&.find_by(id: placeholder_id))
-    Array(mine).select { |m| m.reload.state == "working" }.each do |message|
-      done = Array(message.progress).reject { |t| t["failed"] || t["read"] || t["say"] }
-                                    .filter_map { |t| t["summary"] }
-      message.update!(
-        state: "done",
-        content: message.content.presence ||
-                 if done.any?
-                   "I was interrupted part way through. I had done: #{done.join('; ')}. " \
-                   "Ask me to carry on and I will pick it up from there."
-                 else
-                   "I was interrupted before I could do anything. Nothing was changed."
-                 end
-      )
-    end
+    Array(mine).each { |m| m.reload.close_as_interrupted! }
+  end
+
+  # IS ANYTHING ACTUALLY GOING TO RUN THIS? Asked by the chat page, which until
+  # now believed the message row -- and the message row believes whatever the
+  # last process wrote there, which after an out-of-memory kill is "working",
+  # for ever.
+  #
+  # Per revision rather than per message, deliberately: a continuation round
+  # creates its own placeholder and is enqueued with placeholder_id nil, so
+  # matching on a message id would declare a perfectly healthy round two dead.
+  # Concurrency is limited to one turn per revision anyway, so the revision is
+  # the right granularity -- and a merely QUEUED turn counts as alive, because
+  # it is going to run.
+  def self.running_for_revision?(revision_id)
+    SolidQueue::Job.where(class_name: name, finished_at: nil)
+                   .order(id: :desc).limit(50)
+                   .select { |j| Array(j.arguments&.dig("arguments")).first == revision_id }
+                   .any? { |j| alive?(j) }
+  rescue StandardError => e
+    # Never let a question about the queue decide that a running turn is dead.
+    # Saying "still working" wrongly costs a spinner; saying "dead" wrongly
+    # closes a turn that is in the middle of editing the site.
+    Rails.logger.warn("could not tell whether an editing turn is alive: #{e.class}: #{e.message}")
+    true
+  end
+
+  # finished_at being nil is NOT enough: a job killed with its process keeps a
+  # null finished_at for ever and moves to solid_queue_failed_executions, which
+  # is exactly where the three dead turns of 12 Nov, 21 Nov and 6 Dec are
+  # sitting. What marks a job as live is having somewhere to run.
+  def self.alive?(job)
+    return true if job.ready_execution || job.scheduled_execution || job.blocked_execution
+
+    claimed = job.claimed_execution
+    return false if claimed.nil?
+
+    # Claimed by a process that has stopped heartbeating is not running. The
+    # supervisor prunes those, but only within process_alive_threshold, and
+    # waiting five minutes to notice is most of what we are trying to fix.
+    process = claimed.process
+    process.present? && process.last_heartbeat_at.present? &&
+      process.last_heartbeat_at > SolidQueue.process_alive_threshold.ago
   end
 
   private

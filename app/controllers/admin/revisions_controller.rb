@@ -17,11 +17,24 @@ module Admin
       # Here rather than in #status because status is polled every couple of
       # seconds and this is a write. Opening the page is the natural moment to
       # notice that something did not survive the night.
-      @revision.messages.stranded.update_all(state: "done", updated_at: Time.current)
+      # close_as_interrupted!, not update_all(state: "done"). The sweep used to
+      # set the state and write NO content, so a turn that had written 51 lines
+      # of CSS and built three bands before its container was killed came back
+      # as an empty reply. The step list is still in `progress`; say what it
+      # managed. One row at a time is fine -- `stranded` is wreckage, so there
+      # is almost never more than one.
+      @revision.messages.stranded.each(&:close_as_interrupted!)
 
       @messages = @revision.messages.reload
       @working  = @messages.find { |m| m.state == "working" }
     end
+
+    # How long a turn is given before its absence from the queue is believed.
+    # The message row is written before the job is enqueued, so a brand new turn
+    # legitimately has nothing running it yet. Generous: a false "it is dead"
+    # would close a turn in the middle of editing the site, which is far worse
+    # than a few seconds of spinner.
+    DEAD_TURN_GRACE = 45.seconds
 
     # Polled by the chat page while a turn is in flight. A meta refresh in the
     # body is not reliably honoured, which left the page looking dead for the
@@ -34,6 +47,25 @@ module Admin
       # excluded outright: past the lock duration nothing can still be running,
       # so a row that old is wreckage, not work.
       working = @revision.messages.live.where.not(id: @revision.messages.stranded).order(:id).last
+
+      # IS IT ACTUALLY RUNNING? This used to be read straight off the row, and
+      # the row says "working" until some Ruby of ours writes otherwise -- which
+      # after an out-of-memory kill never happens. So the page animated for the
+      # full twelve minutes of LOCK_DURATION before `stranded` cleared it.
+      #
+      # 6 December 2026 measured it exactly: the turn died 4m20s in, and Mitch
+      # watched a spinner for 12m01s and then got an empty reply. Seven of those
+      # minutes were this endpoint believing a dead row, and the work it had
+      # already done was sitting in `progress` the whole time.
+      #
+      # The grace period is because the message row is created BEFORE the job is
+      # enqueued, so for a moment there is legitimately nothing to find.
+      if working && working.created_at < DEAD_TURN_GRACE.ago &&
+         !EditingTurnJob.running_for_revision?(@revision.id)
+        working.close_as_interrupted!
+        # working: false makes the page reload, which shows the recovered reply.
+        working = nil
+      end
 
       # A turn with no steps after a minute is not thinking, it is waiting --
       # usually behind another turn, occasionally behind a lock whose holder

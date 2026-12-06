@@ -44,8 +44,19 @@ services:
         sync: false          # set by hand in the dashboard; never in git
       - key: RAILS_ENV
         value: production
+      # ONE Puma worker. Each is a whole copy of the app, and Solid Queue runs
+      # inside Puma, so two workers means two editing turns' worth of memory
+      # against one 2GB limit.
+      #
+      # This said 2, and was changed to 1 BY HAND IN THE DASHBOARD on 12
+      # November after the first out-of-memory kills. That change was not safe:
+      # this variable has no `sync: false`, so the blueprint owns it and a
+      # re-sync puts it back to 2 silently. On 6 December the container was
+      # killed by the memory limit eighteen minutes after a deploy. Whether or
+      # not the re-sync is what did it, a setting that can be reverted by
+      # deploying is not a setting. It lives here now.
       - key: WEB_CONCURRENCY
-        value: 2
+        value: 1
       - key: RAILS_LOG_LEVEL
         value: info
       # Where this site answers. Password-reset links are built from it, and so

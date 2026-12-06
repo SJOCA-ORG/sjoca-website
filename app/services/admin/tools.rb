@@ -921,7 +921,11 @@ module Admin
       shot_dir = Rails.root.join("tmp/shots", SecureRandom.hex(4)).to_s
       args = ["node", Rails.root.join("script/visual_check.mjs").to_s, url, "--shots"]
       args << "--click=#{click}" if click.present?
-      out, err, status = Open3.capture3({ "SHOT_DIR" => shot_dir }, *args)
+      # LD_PRELOAD cleared: jemalloc is preloaded for Ruby (see the Dockerfile)
+      # and is inherited by children, but Chromium has its own allocator and a
+      # sandbox, and the editor losing its eyes is not a failure worth risking
+      # for a saving the browser does not need. nil removes the variable.
+      out, err, status = Open3.capture3({ "SHOT_DIR" => shot_dir, "LD_PRELOAD" => nil }, *args)
       return { slug: slug, error: "could not run the browser check: #{err.lines.first}" } unless status.success?
 
       data = JSON.parse(out) rescue nil

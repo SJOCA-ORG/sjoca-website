@@ -44,6 +44,15 @@ RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y \
       curl ca-certificates libpq5 postgresql-client \
       \
+      # jemalloc, preloaded below. Not an optimisation -- a 2GB container that
+      # was being killed outright. Ruby makes many small, short-lived
+      # allocations and glibc's malloc holds the freed pages rather than
+      # returning them, so resident memory ratchets upwards across a long
+      # editing turn and never comes back down. jemalloc gives them back.
+      # Typically a fifth to two-fifths off RSS for a Rails process, for the
+      # price of one package and one environment variable.
+      libjemalloc2 \
+      \
       # The editor's hands: every one of these is shelled out to by name.
       imagemagick ffmpeg librsvg2-bin potrace \
       \
@@ -76,6 +85,23 @@ COPY --from=build /rails /rails
 # Found by name rather than guessed at. script/visual_check.mjs already looks in
 # /usr/bin, but saying so means a changed package layout fails loudly here
 # instead of quietly producing a site with no eyes.
+# Preload jemalloc for every process in this container -- Puma, the Solid Queue
+# threads inside it, and anything shelled out to. In the image rather than in
+# render.yaml, so it travels with the build and cannot be lost in a dashboard.
+#
+# THE SYMLINK IS THE POINT. jemalloc installs to an architecture-specific
+# directory -- x86_64-linux-gnu here, aarch64-linux-gnu on an arm build -- and
+# a wrong LD_PRELOAD path is SILENT: the loader shrugs, the app runs on glibc
+# malloc, and the result is indistinguishable from jemalloc not having helped.
+# That is the worst possible failure for a change whose entire purpose is to
+# stop a container being killed.
+#
+# So resolve the path with a glob at build time and link it somewhere fixed.
+# If the library is not there, `ln` fails and the BUILD fails, which is the
+# loud failure this needs instead of a quiet one.
+RUN ln -s /usr/lib/*/libjemalloc.so.2 /usr/local/lib/libjemalloc.so.2
+ENV LD_PRELOAD=/usr/local/lib/libjemalloc.so.2
+
 ENV CHROME=/usr/bin/chromium
 
 # Not root. Chromium's own sandbox is already disabled in the scripts (it cannot

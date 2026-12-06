@@ -152,6 +152,107 @@ not live long enough to be killed.
 
 ---
 
+## PROVEN: the container is killed by the 2GB memory limit
+
+6 December 2026. Render reported **"exceeded memory limit"**. Four occurrences
+— 12 Nov (×3), 21 Nov, 6 Dec — and until now the cause was only ever inferred.
+It is settled: not a Ruby fault, not Chrome being killed inside a healthy
+container. The container is over 2GB and is killed.
+
+The 6 December turn, measured from the database:
+
+```
+19:29:26  turn starts (message 485, draft 72)
+19:33:46  last heartbeat — "Process was found dead and pruned"
+19:34:13  all four Solid Queue processes start fresh = new container
+19:41:27  the LOCK_DURATION sweep marks the message done, with NO content
+```
+
+**260 seconds of work; 721 seconds of spinner.** The turn had written 51 lines
+of CSS, changed the palette, cropped a photograph and built three bands, and
+what reached Mitch was an empty message twelve minutes later. `job 1295` is in
+`solid_queue_failed_executions` with `ProcessPrunedError`.
+
+### Where 2GB was going, and what was done about it
+
+Four changes, all free, all in one deploy. Not guesses — each is a thing nobody
+had ever decided:
+
+- [x] **`config/queue.yml` threads 2 → 1.** Solid Queue runs two worker threads
+      inside Puma. Multiplied by Puma's workers that is **four concurrent
+      editing turns**, each able to hold four photographs as base64 in a
+      conversation it re-serialises on every one of up to thirty API calls,
+      each able to shell out to ImageMagick and launch Chromium. **Nobody chose
+      2; it was the default.** The parish has one editor.
+- [x] **`WEB_CONCURRENCY` pinned to 1 in `render.yaml`.** It said 2. It was
+      changed to 1 **by hand in the dashboard** on 12 November — and that
+      variable has no `sync: false`, so the blueprint owns it and a re-sync puts
+      it back silently. The 6 December kill came eighteen minutes after a
+      deploy. Whether or not that is what did it, **a setting that can be
+      reverted by deploying is not a setting.**
+- [x] **jemalloc.** The image is `ruby:3.4.7-slim` on plain glibc malloc, whose
+      free-page retention makes RSS ratchet upwards across a long turn and never
+      come back down. Usually a fifth to two-fifths off a Rails process.
+      Two traps handled: the path is resolved by a **build-time glob into a
+      symlink**, because a wrong `LD_PRELOAD` is silent and would be
+      indistinguishable from jemalloc not helping; and it is **cleared for the
+      browser** (`tools.rb`, `promise_runner.rb`), because Chromium brings its
+      own allocator and a sandbox, and the editor losing its eyes is not worth
+      risking for a saving the browser does not need.
+      `config/initializers/malloc.rb` prints which allocator is actually live.
+- [x] **A dead turn now says so within 45 seconds**, instead of animating for
+      twelve minutes. `#status` read "working" off the message row, and the row
+      says whatever the last process wrote — which after a memory kill is
+      "working", for ever. It now asks the queue, and `finished_at IS NULL` is
+      explicitly **not** the test: all three dead jobs have a null `finished_at`
+      and sit in `failed_executions`. A job is live only if it has somewhere to
+      run — ready, scheduled, blocked, or claimed by a process still
+      heartbeating.
+
+      Matched **per revision, not per message**, because a continuation round
+      is enqueued with `placeholder_id` nil and makes its own placeholder, so
+      matching on a message id would declare a healthy round two dead. There is
+      a 45-second grace period, because the message row is written before the
+      job is enqueued. If the queue cannot be asked at all, the answer is
+      "alive": a wrong spinner costs patience, a wrong death closes a turn in
+      the middle of editing the site.
+
+      And the reply is **recovered**: `progress` is written after every tool
+      call, so the work survives even though the turn cannot report it.
+      `RevisionMessage#close_as_interrupted!` is now the one copy of that
+      wording, shared by the job's `ensure` and by both places the web app
+      discovers wreckage. `#show` previously swept with
+      `update_all(state: "done")` and wrote **no content** — that is why 6
+      December came back blank.
+
+### If it still dies
+
+In order, and both cost money, so they are the parish's decision:
+
+- [ ] **2GB → 4GB** (`plan: standard` → `pro`). One line.
+- [ ] **Solid Queue in its own worker service.** `config/puma.rb:42` says a
+      second service would be "cost and complexity for nothing", and that was
+      right *about throughput* — the parish runs a handful of jobs an hour. It
+      is wrong *about memory*: sharing a process with the web server means an
+      editing turn can take **www.sjoca.org** down with it, which is what
+      happened three times on 12 November for about seven minutes of public
+      downtime. The reason the decision was made is not the reason it now fails.
+
+### Still not done, and cheaper than either
+
+- [ ] **Stop base64 photographs accumulating in the conversation.** Four
+      `describe_photo` calls keep four images in the request for the whole
+      turn, re-serialised on every call. Replacing a seen image with a text
+      placeholder on later steps would cut both memory and tokens. The cost is
+      that the model can no longer re-examine a photograph it has already
+      looked at, so this needs thought rather than just doing.
+- [ ] **`Photo.newest` selects every column, bytes included.** `Photo.listing`
+      exists precisely for this and `metadata_version` was added after the 9
+      November kill, but `newest` is still used by `tag_photo`,
+      `add_photo_version` and `describe_photo`. Audit the call sites.
+
+---
+
 ## `bin/rails db:migrate` runs against the WRONG database on this laptop
 
 6 December 2026, found by doing it. There are three local databases:

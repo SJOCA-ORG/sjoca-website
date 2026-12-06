@@ -1,10 +1,27 @@
+# ONE thread, not two, and the number is a memory budget rather than a
+# throughput choice.
+#
+# Solid Queue runs inside Puma (config/puma.rb), so a worker thread here and
+# the web server share one container and one 2GB limit. An editing turn is the
+# most expensive thing this app does: it holds a conversation that can carry
+# four photographs as base64 and re-serialises the whole request on every one
+# of up to thirty API calls, it shells out to ImageMagick, and it launches
+# headless Chromium. Two of those at once, multiplied by Puma's workers, is
+# four concurrent turns -- and on 6 December 2026 the container was killed by
+# the memory limit four minutes into one, taking the parish site with it.
+#
+# Nobody chose 2. It was the default, and it was never a decision about this.
+# The parish has one person editing, so a second turn WAITING is not a cost:
+# the chat page already shows "queued behind" and the lock in EditingTurnJob
+# already serialises turns per revision. This makes that true across revisions
+# too, which is what the memory limit actually requires.
 default: &default
   dispatchers:
     - polling_interval: 1
       batch_size: 100
   workers:
     - queues: "*"
-      threads: 2
+      threads: 1
       processes: 1
       polling_interval: 0.5
 

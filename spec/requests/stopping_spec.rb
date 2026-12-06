@@ -42,9 +42,13 @@ RSpec.describe "stopping a turn", type: :request do
   # "Working..." with an animated ellipsis and no steps is the most misleading
   # thing this page can show.
   describe "a turn that has not started" do
+    # The job has to be in the queue, or this is not a turn that has not
+    # started -- it is a turn whose process died, which the page now reports
+    # as such rather than animating over it.
     it "is reported as stalled once it has sat for a minute" do
       revision.messages.create!(role: "assistant", state: "working", content: "",
                                 progress: [], created_at: 2.minutes.ago)
+      queue_a_turn(revision)
 
       get "/admin/revisions/#{revision.id}/status"
 

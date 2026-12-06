@@ -58,7 +58,18 @@ module Admin
       base    = ENV.fetch("SITE_URL", "http://localhost:3000")
       url     = "#{base}/#{slug == 'home' ? '' : slug}?preview=#{@revision.preview_token}"
 
+      # LD_PRELOAD is cleared for the browser, deliberately.
+      #
+      # The image preloads jemalloc to keep this 2GB container from being
+      # killed mid turn, and LD_PRELOAD is inherited by every child process --
+      # including Chromium, which brings its own allocator and a sandbox that
+      # does not always take kindly to one being pushed underneath it. Ruby is
+      # what needs jemalloc; the browser does not. And if preloading did upset
+      # Chromium, the symptom would be the editor losing its eyes, which is
+      # expensive to diagnose and trivial to avoid. nil REMOVES the variable
+      # from the child's environment.
       out, err, status = Open3.capture3(
+        { "LD_PRELOAD" => nil },
         "node", Rails.root.join("script/visual_check.mjs").to_s, url,
         "--promises=#{payload.to_json}"
       )

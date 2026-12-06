@@ -26,4 +26,40 @@ class RevisionMessage < ApplicationRecord
   # bows out -- so anything asking "is this running" must count it.
   def working? = state.in?(%w[working stopping])
   def stopping? = state == "stopping"
+
+  # SAY WHAT IT MANAGED, rather than nothing at all.
+  #
+  # A turn whose container is killed by the memory limit never gets to report:
+  # no Ruby of ours runs again, so EditingTurnJob's `ensure` cannot fire. The
+  # step list survives anyway, because `progress` is written after every single
+  # tool call -- so the work IS recoverable even though the turn cannot report
+  # it itself. On 6 December 2026 a turn died four minutes in having written
+  # 51 lines of CSS, cropped a photograph and built three bands, and what
+  # reached the person was an empty message twelve minutes later.
+  #
+  # One copy, three callers: the job's `ensure` (an ordinary Ruby exception),
+  # and the two places the web app discovers a turn nothing is running any
+  # more -- RevisionsController#status and #show. #show previously swept with
+  # update_all(state: "done") and wrote NO content, which is how an afternoon's
+  # work came back as a blank reply.
+  def close_as_interrupted!
+    return self unless working?
+
+    # Only what actually changed something: failures, reads and the model's own
+    # narration are not a report of work done.
+    done = Array(progress).reject { |t| t["failed"] || t["read"] || t["say"] }
+                          .filter_map { |t| t["summary"] }
+
+    update!(state: "done", content: content.presence || interrupted_report(done))
+    self
+  end
+
+  private
+
+  def interrupted_report(done)
+    return "I was interrupted before I could do anything. Nothing was changed." if done.empty?
+
+    "I was interrupted part way through. I had done: #{done.join('; ')}. " \
+    "Ask me to carry on and I will pick it up from there."
+  end
 end
